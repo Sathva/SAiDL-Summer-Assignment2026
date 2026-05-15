@@ -13,10 +13,10 @@ from kaggle_secrets import UserSecretsClient
 os.environ["WANDB_API_KEY"] = UserSecretsClient().get_secret("WANDB_API_KEY")
 
 
-# --- THE FINAL HYPERPARAMETERS ---
+# --- HYPERPARAMETERS ---
 batch_size    = 8
-block_size    = 1024    
-max_iters     = 5000
+block_size    = 1024
+max_iters     = 2500
 eval_interval = 500
 learning_rate = 3e-4
 device        = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -24,36 +24,26 @@ eval_iters    = 200
 n_embd        = 384
 n_head        = 6
 n_layer       = 6
-dropout       = 0.2
-# ---------------------------------
+dropout       = 0.1
+seed          = 1337
+# -----------------------
 
 
-# --- HUGGINGFACE: Load WikiText-2 ---
+# --- Load WikiText-2 ---
 print("Loading WikiText-2 dataset...")
 dataset = load_dataset("wikitext", "wikitext-2-raw-v1")
-
 train_text = "\n".join(dataset['train']['text'])
 val_text   = "\n".join(dataset['validation']['text'])
 
 
-# --- HUGGINGFACE: Train BPE Tokenizer ---
+# --- Train BPE tokenizer ---
 print("Training BPE tokenizer...")
 tokenizer = Tokenizer(BPE(unk_token="[UNK]"))
 tokenizer.pre_tokenizer = ByteLevel()
-
-trainer = BpeTrainer(
-    vocab_size=8000,
-    special_tokens=["[UNK]"]
-)
-
-tokenizer.train_from_iterator(
-    dataset['train']['text'],
-    trainer=trainer
-)
-
+trainer = BpeTrainer(vocab_size=8000, special_tokens=["[UNK]"])
+tokenizer.train_from_iterator(dataset['train']['text'], trainer=trainer)
 tokenizer.save("bpe_tokenizer.json")
 tokenizer.decoder = decoders.ByteLevel()
-print("Tokenizer saved to bpe_tokenizer.json")
 
 vocab_size = tokenizer.get_vocab_size()
 print(f"Vocab size: {vocab_size}")
@@ -62,7 +52,7 @@ encode = lambda s: tokenizer.encode(s).ids
 decode = lambda l: tokenizer.decode(l)
 
 
-# --- HUGGINGFACE: Encode data into tensors ---
+# --- Encode dataset ---
 print("Encoding dataset...")
 train_data = torch.tensor(encode(train_text), dtype=torch.long)
 val_data   = torch.tensor(encode(val_text),   dtype=torch.long)
@@ -71,9 +61,12 @@ steps_per_epoch = max(1, len(train_data) // (batch_size * block_size))
 print(f"Steps per epoch: {steps_per_epoch}")
 
 
-# --- WANDB: Initialise run ---
+# --- W&B init ---
 wandb.init(
     project="gpt-wikitext2",
+    group="part1_baseline",
+    tags=["vanilla", "learned_pe", f"ctx{block_size}"],
+    name=f"part1_baseline_seed{seed}",
     config={
         "batch_size":    batch_size,
         "block_size":    block_size,
@@ -84,45 +77,34 @@ wandb.init(
         "n_layer":       n_layer,
         "dropout":       dropout,
         "vocab_size":    vocab_size,
+        "seed":          seed,
     }
 )
 
 
-torch.manual_seed(1337)
+torch.manual_seed(seed)
 
 def get_batch(split):
     data = train_data if split == "train" else val_data
     ix = torch.randint(len(data) - block_size, (batch_size,))
     x = torch.stack([data[i : i + block_size] for i in ix])
     y = torch.stack([data[i + 1 : i + block_size + 1] for i in ix])
-    x, y = x.to(device), y.to(device)
-    return x, y
-
-
-# ==============================================================================
-# FIX 6: MODULAR COMPONENTS
-# Each component (attention, positional encoding, FFN) is a standalone class.
-# To swap attention type: pass a different attention class to Block().
-# To swap positional encoding: pass a different pos_enc instance to the model.
-# ==============================================================================
+    return x.to(device), y.to(device)
 
 
 # --- POSITIONAL ENCODING (swappable) ---
 
 class LearnedPositionalEncoding(nn.Module):
-    """Standard learned positional embeddings (current baseline)."""
     def __init__(self, block_size, n_embd):
         super().__init__()
         self.embedding = nn.Embedding(block_size, n_embd)
 
     def forward(self, x):
-        B, T, C = x.shape
-        positions = torch.arange(T, device=x.device)  # (T,)
-        return x + self.embedding(positions)           # (B, T, C)
+        positions = torch.arange(x.size(1), device=x.device)
+        return x + self.embedding(positions)
 
 
 class SinusoidalPositionalEncoding(nn.Module):
-    """Fixed sinusoidal positional encoding from 'Attention Is All You Need'."""
     def __init__(self, block_size, n_embd):
         super().__init__()
         pe = torch.zeros(block_size, n_embd)
@@ -132,42 +114,32 @@ class SinusoidalPositionalEncoding(nn.Module):
         )
         pe[:, 0::2] = torch.sin(position * div_term)
         pe[:, 1::2] = torch.cos(position * div_term)
-        self.register_buffer('pe', pe.unsqueeze(0))  # (1, T, C)
+        self.register_buffer('pe', pe.unsqueeze(0))
 
     def forward(self, x):
         return x + self.pe[:, :x.size(1), :]
 
 
-# --- ATTENTION MECHANISMS (swappable) ---
+# --- ATTENTION (swappable) ---
 
 class CausalSelfAttentionHead(nn.Module):
-    """One head of standard causal self-attention."""
     def __init__(self, n_embd, head_size, block_size, dropout):
         super().__init__()
         self.key   = nn.Linear(n_embd, head_size, bias=False)
         self.query = nn.Linear(n_embd, head_size, bias=False)
         self.value = nn.Linear(n_embd, head_size, bias=False)
-        self.dropout_p = dropout  # stored for scaled_dot_product_attention
-        # block_size kept in signature for API compatibility with MultiHeadAttention
+        self.dropout_p = dropout
 
     def forward(self, x):
-        k = self.key(x)
-        q = self.query(x)
-        v = self.value(x)
+        k = self.key(x); q = self.query(x); v = self.value(x)
         return F.scaled_dot_product_attention(
-            q, k, v,
-            attn_mask=None,
+            q, k, v, attn_mask=None,
             dropout_p=self.dropout_p if self.training else 0.0,
             is_causal=True,
         )
 
 
 class MultiHeadAttention(nn.Module):
-    """
-    Multi-head self-attention.
-    Pass a different head_class to swap the attention mechanism.
-    e.g. MultiHeadAttention(n_head, head_size, head_class=SlidingWindowHead)
-    """
     def __init__(self, n_embd, n_head, head_size, block_size, dropout,
                  head_class=CausalSelfAttentionHead, **head_kwargs):
         super().__init__()
@@ -183,10 +155,9 @@ class MultiHeadAttention(nn.Module):
         return self.dropout(self.proj(out))
 
 
-# --- FEED-FORWARD (swappable) ---
+# --- FFN (swappable) ---
 
 class FeedForward(nn.Module):
-    """Standard FFN: Linear -> ReLU -> Linear."""
     def __init__(self, n_embd, dropout):
         super().__init__()
         self.net = nn.Sequential(
@@ -200,13 +171,9 @@ class FeedForward(nn.Module):
         return self.net(x)
 
 
-# --- TRANSFORMER BLOCK (swappable attention + ffn) ---
+# --- BLOCK ---
 
 class Block(nn.Module):
-    """
-    One Transformer block.
-    attn_module and ffn_module are passed in, making both swappable.
-    """
     def __init__(self, n_embd, n_head, block_size, dropout,
                  head_class=CausalSelfAttentionHead,
                  ffn_class=FeedForward, **head_kwargs):
@@ -224,17 +191,9 @@ class Block(nn.Module):
         return x
 
 
-# --- LANGUAGE MODEL ---
+# --- MODEL ---
 
 class TransformerLanguageModel(nn.Module):
-    """
-    Decoder-only Transformer language model.
-
-    Swapping components:
-      - Positional encoding: pass pos_enc_class=SinusoidalPositionalEncoding
-      - Attention type:      pass head_class=<your attention head class>
-      - FFN type:            pass ffn_class=<your FFN class>
-    """
     def __init__(self, vocab_size, n_embd, n_head, n_layer, block_size, dropout,
                  pos_enc_class=LearnedPositionalEncoding,
                  head_class=CausalSelfAttentionHead,
@@ -248,23 +207,20 @@ class TransformerLanguageModel(nn.Module):
                   head_class=head_class, ffn_class=ffn_class, **head_kwargs)
             for _ in range(n_layer)
         ])
-        self.ln_f    = nn.LayerNorm(n_embd)
-        self.lm_head = nn.Linear(n_embd, vocab_size)
+        self.ln_f       = nn.LayerNorm(n_embd)
+        self.lm_head    = nn.Linear(n_embd, vocab_size)
         self.block_size = block_size
 
     def forward(self, idx, targets=None):
-        B, T = idx.shape
-        tok_emb = self.token_embedding(idx)       # (B, T, C)
-        x = self.drop(self.pos_encoding(tok_emb)) # positional encoding applied here
+        tok_emb = self.token_embedding(idx)
+        x = self.drop(self.pos_encoding(tok_emb))
         x = self.blocks(x)
         x = self.ln_f(x)
         logits = self.lm_head(x)
-
         loss = None
         if targets is not None:
             B, T, C = logits.shape
             loss = F.cross_entropy(logits.view(B * T, C), targets.view(B * T))
-
         return logits, loss
 
     def generate(self, idx, max_new_tokens):
@@ -278,34 +234,27 @@ class TransformerLanguageModel(nn.Module):
         return idx
 
 
-# --- INSTANTIATE BASELINE MODEL ---
-# To use a different attention or positional encoding, change the class arguments here:
-#   model = TransformerLanguageModel(..., pos_enc_class=SinusoidalPositionalEncoding)
-#   model = TransformerLanguageModel(..., head_class=YourCustomHead)
-
 model = TransformerLanguageModel(
-    vocab_size   = vocab_size,
-    n_embd       = n_embd,
-    n_head       = n_head,
-    n_layer      = n_layer,
-    block_size   = block_size,
-    dropout      = dropout,
-    pos_enc_class = LearnedPositionalEncoding,   # swap here for Part 3
-    head_class    = CausalSelfAttentionHead,     # swap here for Part 2
-    ffn_class     = FeedForward,                 # swap here for Part 4
+    vocab_size    = vocab_size,
+    n_embd        = n_embd,
+    n_head        = n_head,
+    n_layer       = n_layer,
+    block_size    = block_size,
+    dropout       = dropout,
+    pos_enc_class = LearnedPositionalEncoding,
+    head_class    = CausalSelfAttentionHead,
+    ffn_class     = FeedForward,
 ).to(device)
 
 print(f"Model parameters: {sum(p.numel() for p in model.parameters()) / 1e6:.2f}M")
 
-# Reset peak memory counter before training starts
 if device == 'cuda':
     torch.cuda.reset_peak_memory_stats()
 
 
-# --- LOSS + METRICS ESTIMATION ---
-
 @torch.no_grad()
 def estimate_loss():
+    """Sampled eval used during training (fast)."""
     out = {}
     model.eval()
     for split in ['train', 'val']:
@@ -319,76 +268,70 @@ def estimate_loss():
     return out
 
 
+@torch.no_grad()
+def full_val_loss():
+    """Deterministic full-pass val loss for final reporting."""
+    model.eval()
+    total_loss, total_tokens = 0.0, 0
+    for i in range(0, len(val_data) - block_size - 1, block_size):
+        x = val_data[i : i + block_size].unsqueeze(0).to(device)
+        y = val_data[i + 1 : i + block_size + 1].unsqueeze(0).to(device)
+        _, loss = model(x, y)
+        n = y.numel()
+        total_loss += loss.item() * n
+        total_tokens += n
+    model.train()
+    return total_loss / max(1, total_tokens)
+
+
 def get_peak_gpu_memory_mb():
-    """FIX 4: Returns peak GPU memory in MB since last reset."""
     if device == 'cuda':
         return torch.cuda.max_memory_allocated() / 1024 ** 2
     return 0.0
 
 
-# --- OPTIMIZER + AMP ---
 optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
-scaler    = torch.amp.GradScaler(enabled=(device == 'cuda'))
+scaler    = torch.amp.GradScaler('cuda', enabled=(device == 'cuda'))
 
 
 # --- TRAINING LOOP ---
 print("Starting training...")
-
-# FIX 5: Track overall training start time
 train_start_time = time.time()
 
-# FIX 3: Throughput tracking
-total_tokens_processed = 0
-throughput_timer_start = time.time()
-
-# Task 5: Epoch time tracking
+# Throughput tracking: count only training tokens, time only training (not eval).
+tokens_since_log = 0
+train_time_since_log = 0.0
 current_epoch    = -1
 epoch_start_time = time.time()
 
-for iter in range(max_iters):
+for it in range(max_iters):
 
-    if iter % eval_interval == 0:
-        # FIX 5: Measure elapsed time for this interval
-        interval_elapsed = time.time() - throughput_timer_start
-
-        # FIX 3: Compute throughput over this interval
-        tokens_this_interval = total_tokens_processed
-        throughput = tokens_this_interval / interval_elapsed if interval_elapsed > 0 else 0
-
+    if it % eval_interval == 0:
+        throughput = tokens_since_log / train_time_since_log if train_time_since_log > 0 else 0
         losses = estimate_loss()
-
-        # FIX 2: Compute validation perplexity
         val_perplexity   = torch.exp(torch.tensor(losses['val'])).item()
         train_perplexity = torch.exp(torch.tensor(losses['train'])).item()
-
-        # FIX 4: Peak GPU memory
-        peak_memory_mb = get_peak_gpu_memory_mb()
+        peak_memory_mb   = get_peak_gpu_memory_mb()
 
         print(
-            f"step {iter}: "
-            f"train loss {losses['train']:.4f} | val loss {losses['val']:.4f} | "
+            f"step {it}: train {losses['train']:.4f} | val {losses['val']:.4f} | "
             f"val ppl {val_perplexity:.2f} | "
-            f"throughput {throughput:.0f} tok/s | "
-            f"interval time {interval_elapsed:.1f}s | "
-            f"peak mem {peak_memory_mb:.0f} MB"
+            f"{throughput:.0f} tok/s | peak {peak_memory_mb:.0f} MB"
         )
-
         wandb.log({
             "train/loss":                  losses['train'],
             "val/loss":                    losses['val'],
             "train/perplexity":            train_perplexity,
             "val/perplexity":              val_perplexity,
             "perf/throughput_tok_per_sec": throughput,
-            "perf/interval_time_sec":      interval_elapsed,   # Task 5: time per interval
             "perf/peak_gpu_memory_mb":     peak_memory_mb,
-            "step": iter,
+            "step": it,
         })
+        tokens_since_log = 0
+        train_time_since_log = 0.0
 
-        # Reset throughput counters for next interval
-        total_tokens_processed = 0
-        throughput_timer_start = time.time()
-
-    # Training step
+    # Training step (timed for throughput).
+    step_start = time.time()
     xb, yb = get_batch('train')
     with torch.autocast(device_type=device, dtype=torch.float16, enabled=(device == 'cuda')):
         logits, loss = model(xb, yb)
@@ -396,59 +339,65 @@ for iter in range(max_iters):
     scaler.scale(loss).backward()
     scaler.step(optimizer)
     scaler.update()
+    if device == 'cuda':
+        torch.cuda.synchronize()
+    train_time_since_log += time.time() - step_start
+    tokens_since_log     += batch_size * block_size
 
-    # FIX 3: Accumulate tokens processed (batch_size * block_size per step)
-    total_tokens_processed += batch_size * block_size
-
-    # Task 5: Detect epoch boundary and log epoch time
-    epoch = iter // steps_per_epoch
+    epoch = it // steps_per_epoch
     if epoch != current_epoch:
         if current_epoch >= 0:
             epoch_time = time.time() - epoch_start_time
-            print(f"  [Epoch {current_epoch} completed in {epoch_time/60:.2f} min]")
-            wandb.log({"perf/epoch_time_min": epoch_time / 60, "epoch": current_epoch, "step": iter})
+            print(f"  [Epoch {current_epoch} done in {epoch_time/60:.2f} min]")
+            wandb.log({"perf/epoch_time_min": epoch_time / 60, "epoch": current_epoch, "step": it})
         current_epoch    = epoch
         epoch_start_time = time.time()
 
-    wandb.log({"train/batch_loss": loss.item(), "step": iter})
+    wandb.log({"train/batch_loss": loss.item(), "step": it})
 
 
-# --- FINAL METRICS ---
-total_train_time = time.time() - train_start_time  # FIX 5
-
-losses = estimate_loss()
-val_perplexity   = torch.exp(torch.tensor(losses['val'])).item()
-train_perplexity = torch.exp(torch.tensor(losses['train'])).item()
+# --- FINAL METRICS (full val pass) ---
+total_train_time = time.time() - train_start_time
+final_val_loss   = full_val_loss()
+final_val_ppl    = torch.exp(torch.tensor(final_val_loss)).item()
 peak_memory_mb   = get_peak_gpu_memory_mb()
 
 print(f"\nFinal step {max_iters}:")
-print(f"  train loss:    {losses['train']:.4f}")
-print(f"  val loss:      {losses['val']:.4f}")
-print(f"  val perplexity: {val_perplexity:.2f}")
-print(f"  peak GPU mem:   {peak_memory_mb:.0f} MB ({peak_memory_mb/1024:.2f} GB)")
+print(f"  full val loss: {final_val_loss:.4f}")
+print(f"  full val ppl:  {final_val_ppl:.2f}")
+print(f"  peak GPU mem:  {peak_memory_mb:.0f} MB ({peak_memory_mb/1024:.2f} GB)")
 print(f"  total train time: {total_train_time/60:.1f} min")
 
 wandb.log({
-    "train/loss":              losses['train'],
-    "val/loss":                losses['val'],
-    "train/perplexity":        train_perplexity,
-    "val/perplexity":          val_perplexity,
-    "perf/peak_gpu_memory_mb": peak_memory_mb,
+    "val/final_loss":            final_val_loss,
+    "val/final_perplexity":      final_val_ppl,
+    "perf/peak_gpu_memory_mb":   peak_memory_mb,
     "perf/total_train_time_min": total_train_time / 60,
     "step": max_iters,
 })
 
 
-# --- GENERATE SAMPLE ---
+# --- CHECKPOINT ---
+ckpt_path = f"checkpoint_{wandb.run.name}.pt"
+torch.save({
+    'model_state': model.state_dict(),
+    'config': dict(
+        vocab_size=vocab_size, n_embd=n_embd, n_head=n_head,
+        n_layer=n_layer, block_size=block_size, dropout=dropout,
+    ),
+    'iter': max_iters,
+    'final_val_loss': final_val_loss,
+}, ckpt_path)
+wandb.save(ckpt_path)
+print(f"Saved checkpoint to {ckpt_path}")
+
+
+# --- SAMPLE ---
 context = torch.zeros((1, 1), dtype=torch.long, device=device)
 generated = model.generate(context, max_new_tokens=500)
 sample_text = decode(generated[0].tolist())
-
 print("\nGenerated sample:")
 print(sample_text)
 
-wandb.log({
-    "generated_sample": wandb.Html(f"<pre>{sample_text}</pre>")
-})
-
+wandb.log({"generated_sample": wandb.Html(f"<pre>{sample_text}</pre>")})
 wandb.finish()
