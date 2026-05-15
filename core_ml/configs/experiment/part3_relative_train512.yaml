@@ -1,0 +1,7 @@
+# @package _global_
+defaults:
+  - override /attention: vanilla
+  - override /pe: relative
+
+experiment_name: part3_relative_train512
+context_length: 512

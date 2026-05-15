@@ -1,0 +1,8 @@
+# @package _global_
+defaults:
+  - override /attention: linear
+  - override /pe: sinusoidal
+
+experiment_name: part2_linear_ctx2048
+context_length: 2048
+batch_size: 16

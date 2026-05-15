@@ -1,0 +1,3 @@
+name: mlp
+hidden: 256
+obs_norm: true

@@ -1,0 +1,34 @@
+defaults:
+  - model: baseline
+  - attention: vanilla
+  - pe: sinusoidal
+  - data: wikitext2
+  - optim: adamw_cosine
+  - _self_
+
+experiment_name: default
+seed: 42
+device: cuda
+mixed_precision: true
+
+context_length: 1024
+batch_size: 32
+max_steps: 20000
+eval_every: 1000
+log_every: 50
+
+wandb:
+  project: saidl-coreml
+  entity: null
+  tags:
+    - ${attention.name}
+    - ${pe.name}
+    - ctx${context_length}
+  group: ${experiment_name}
+
+hydra:
+  run:
+    dir: outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}_${experiment_name}
+  sweep:
+    dir: multirun/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    subdir: ${hydra.job.num}_${experiment_name}

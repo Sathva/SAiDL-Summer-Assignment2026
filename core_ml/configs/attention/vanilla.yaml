@@ -1,0 +1,2 @@
+name: vanilla
+# d_model, n_heads, dropout injected from model config

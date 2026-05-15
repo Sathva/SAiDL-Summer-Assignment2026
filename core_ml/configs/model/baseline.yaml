@@ -1,0 +1,7 @@
+name: gpt_small
+n_layers: 4
+d_model: 256
+n_heads: 4
+d_ff: 1024
+dropout: 0.1
+vocab_size: 8000

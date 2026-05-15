@@ -1,0 +1,7 @@
+# @package _global_
+defaults:
+  - override /attention: vanilla
+  - override /pe: sinusoidal
+
+experiment_name: part1_baseline
+context_length: 1024

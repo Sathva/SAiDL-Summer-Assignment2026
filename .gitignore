@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Hydra / experiment outputs
+outputs/
+multirun/
+
+# W&B
+wandb/
+
+# Checkpoints / data
+*.ckpt
+*.pt
+*.pth
+data/raw/
+data/tokenized/
+data/cache/
+
+# LaTeX
+report/**/*.aux
+report/**/*.log
+report/**/*.out
+report/**/*.synctex.gz
+report/**/*.fls
+report/**/*.fdb_latexmk
+report/**/*.toc
+report/**/*.bbl
+report/**/*.blg
+
+# Editors / OS
+.DS_Store
+.vscode/
+.idea/
+*.swp
