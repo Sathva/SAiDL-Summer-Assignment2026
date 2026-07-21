@@ -1,6 +1,0 @@
-# @package _global_
-defaults:
-  - override /policy: transformer
-  - override /env: hopper_hidden_velocity
-
-experiment_name: transformer_hidden_velocity

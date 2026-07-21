@@ -1,10 +1,31 @@
 """Training loop. Plain PyTorch; no Accelerate, no Lightning."""
+import os
 import time
 import torch
 import wandb
 
 from core_ml.train.optim import build_optimizer, lr_at_step
 from core_ml.train.metrics import evaluate, perplexity_from_loss, peak_memory_mb
+
+
+def derive_batch_size(resolved: dict) -> int:
+    """Equal-token-budget: batch_size = tokens_per_batch // context_length.
+
+    Holding tokens-per-step (and max_steps) constant makes every run see the
+    same total training-token budget, so context-length and variant
+    comparisons are fair. Falls back to the explicit batch_size if
+    tokens_per_batch is unset."""
+    tokens_per_batch = resolved.get("tokens_per_batch")
+    if not tokens_per_batch:
+        return resolved["batch_size"]
+    ctx = resolved["context_length"]
+    bs = max(1, tokens_per_batch // ctx)
+    total_tokens = bs * ctx * resolved["max_steps"]
+    print(
+        f"[equal-token-budget] ctx={ctx} tokens_per_batch={tokens_per_batch} "
+        f"-> batch_size={bs}, total tokens ~= {total_tokens / 1e6:.1f}M"
+    )
+    return bs
 
 
 def train(model, train_loader, val_loader, cfg, device):
@@ -67,4 +88,13 @@ def train(model, train_loader, val_loader, cfg, device):
         "perf/peak_memory_mb": peak_memory_mb(device),
         "perf/total_time_s": time.perf_counter() - t_start,
     }, step=step)
+
+    # Save a checkpoint so the Part-3 extrapolation test (train @ L=512, eval @
+    # 1024/2048) can reload this model without retraining. Hydra sets cwd to the
+    # run directory, so this lands next to the resolved config.
+    if cfg.get("save_checkpoint", True):
+        ckpt_path = os.path.join(os.getcwd(), "model_final.pt")
+        torch.save(model.state_dict(), ckpt_path)
+        print(f"[checkpoint] saved final model -> {ckpt_path}")
+
     return val_loss

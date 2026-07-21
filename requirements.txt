@@ -15,14 +15,13 @@ sentencepiece>=0.1.99
 # Logging
 wandb>=0.16
 
-# RL
-gymnasium[mujoco]>=0.29
-mujoco>=3.0
-
 # Analysis / plots
 matplotlib>=3.7
 seaborn>=0.13
 scipy>=1.11
+
+# Tests
+pytest>=7.4
 
 # Misc
 tqdm>=4.66

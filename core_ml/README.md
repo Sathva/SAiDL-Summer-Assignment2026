@@ -13,7 +13,8 @@ core_ml/
 ├── pe/                 PEBase + variants (sinusoidal, rope, alibi, relative)
 ├── models/             GPT, TransformerBlock, ConvAttnBlock
 ├── data/               WikiText-2 loader + tokenizer
-├── train/              Trainer, optimizer, metrics
+├── train/              Trainer, optimizer, metrics, equal-token-budget helper
+├── tests/              Numerical-equivalence + causality tests (pytest)
 ├── configs/            Hydra configs (model/, attention/, pe/, optim/, experiment/)
 └── scripts/            Shell entrypoints for each Part's sweep
 ```
@@ -37,22 +38,31 @@ Adding a PE follows the same pattern under `pe/`.
 | 4 Conv hybrids | 9-11 | `scripts/train_hybrids.sh` |
 | 5 Logging table | 12-13 | Manual: W&B export -> LaTeX |
 
-## Validating linear attention before training
+## Numerical-equivalence tests
 
-```python
-import torch
-from core_ml.attention.vanilla import VanillaAttention
-from core_ml.attention.linear import LinearAttention
+Every variant is verified against vanilla attention *before* its perplexity /
+throughput numbers are trusted. Run from the repo root:
 
-torch.manual_seed(0)
-B, T, D, H = 1, 16, 32, 2
-x = torch.randn(B, T, D)
-mask = torch.tril(torch.ones(T, T, dtype=torch.bool))
-
-vanilla = VanillaAttention(D, H)
-linear = LinearAttention(D, H)
-# Outputs won't match exactly (different normalization) but should be same order
-# of magnitude and have no NaN/inf.
-print("vanilla:", vanilla(x, mask=mask).abs().mean().item())
-print("linear: ", linear(x).abs().mean().item())
+```bash
+pytest core_ml/tests -q
 ```
+
+What is checked (`tests/test_numerical_equivalence.py`, `tests/test_causality.py`):
+
+- **Sliding-window → vanilla:** with `window_size ≥ T` the banded mask *is* the
+  causal mask, so outputs match vanilla to floating point (and a narrow window
+  provably does *not*, so the test isn't vacuous).
+- **GQA → vanilla MHA:** with `n_kv_heads == n_query_heads` the group size is 1;
+  a VanillaAttention whose fused QKV stacks GQA's separate projections produces
+  identical output. MQA (`n_kv_heads == 1`) is exercised as the other extreme.
+- **RoPE:** rotations preserve per-token norms, and `⟨R_m q, R_n k⟩` depends only
+  on `m − n` (the rotated Gram matrix is Toeplitz) — RoFormer's relative-position claim.
+- **Causality:** for every variant, perturbing the last token leaves all earlier
+  outputs unchanged (fed the causal mask exactly as `GPT` feeds it).
+
+## Equal-token-budget
+
+`batch_size` is derived at runtime as `tokens_per_batch // context_length`
+(see `train/trainer.py::derive_batch_size`). With `max_steps` fixed, every run —
+at any context length — trains on the same total number of tokens, so
+context-length comparisons are controlled rather than confounded by token count.

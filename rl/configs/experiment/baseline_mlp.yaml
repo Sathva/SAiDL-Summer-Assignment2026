@@ -1,6 +1,0 @@
-# @package _global_
-defaults:
-  - override /policy: mlp
-  - override /env: hopper_fully_observable
-
-experiment_name: baseline_mlp

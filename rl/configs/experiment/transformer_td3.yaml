@@ -1,6 +1,0 @@
-# @package _global_
-defaults:
-  - override /policy: transformer
-  - override /env: hopper_fully_observable
-
-experiment_name: transformer_td3

@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core_ml.data import build_wikitext2_loaders
 from core_ml.models import GPT
-from core_ml.train import train
+from core_ml.train import train, derive_batch_size
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
@@ -30,6 +30,11 @@ def main(cfg: DictConfig):
 
     # Resolve to plain dicts so model code doesn't depend on OmegaConf.
     resolved = OmegaConf.to_container(cfg, resolve=True)
+
+    # Equal-token-budget: hold tokens-per-step constant by deriving the batch
+    # size from tokens_per_batch // context_length. This makes context-length
+    # comparisons fair -- every run trains on the same number of tokens.
+    resolved["batch_size"] = derive_batch_size(resolved)
 
     # Data
     train_loader, val_loader, tokenizer = build_wikitext2_loaders(

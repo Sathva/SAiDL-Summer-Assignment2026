@@ -1,1 +1,9 @@
-% 04_positional_encodings.tex --- TODO
+\section{Positional Encodings and Extrapolation}
+\label{sec:pe}
+
+% Encodings implemented: sinusoidal (baseline), RoPE, ALiBi, relative.
+% Extrapolation protocol: train each at L_train = 512, evaluate at L_test in
+% {512, 1024, 2048} (up to 4x the training context).
+% TODO: table/plot of validation perplexity vs. L_test per encoding. Highlight
+% ALiBi's extrapolation to longer contexts versus the degradation of the learned
+% relative encoding beyond its training length.

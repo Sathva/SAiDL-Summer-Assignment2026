@@ -1,6 +1,0 @@
-# @package _global_
-defaults:
-  - override /policy: mlp
-  - override /env: hopper_hidden_velocity
-
-experiment_name: mlp_hidden_velocity

@@ -12,10 +12,17 @@ device: cuda
 mixed_precision: true
 
 context_length: 1024
-batch_size: 32
+# Equal-token-budget control. Every run sees the same number of tokens per
+# optimizer step (tokens_per_batch) and the same number of steps (max_steps),
+# so the total training token budget is identical across context lengths and
+# variants. batch_size is DERIVED as tokens_per_batch // context_length at
+# runtime (see train.py); the value below is just the ctx=1024 reference.
+tokens_per_batch: 32768        # 32 * 1024
+batch_size: 32                 # overridden by the derived value at runtime
 max_steps: 20000
 eval_every: 1000
 log_every: 50
+save_checkpoint: true          # save model_final.pt into the Hydra run dir
 
 wandb:
   project: saidl-coreml

@@ -19,13 +19,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core_ml.data import build_wikitext2_loaders
 from core_ml.models import GPT
-from core_ml.train import evaluate, perplexity_from_loss
+from core_ml.train import evaluate, perplexity_from_loss, derive_batch_size
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
 def main(cfg: DictConfig):
     resolved = OmegaConf.to_container(cfg, resolve=True)
     device = torch.device(cfg.device if torch.cuda.is_available() else "cpu")
+
+    # Same equal-token-budget batch-size rule as training, so eval memory at a
+    # given context length matches what training used.
+    resolved["batch_size"] = derive_batch_size(resolved)
 
     _, val_loader, _ = build_wikitext2_loaders(
         vocab_size=resolved["model"]["vocab_size"],
