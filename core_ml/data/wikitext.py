@@ -40,7 +40,7 @@ def build_wikitext2_loaders(vocab_size: int, context_length: int, batch_size: in
     if tokenizer_path is None:
         tokenizer_path = str(CACHE / f"tokenizer_v{vocab_size}.json")
 
-    ds = load_dataset("wikitext", "wikitext-2-raw-v1")
+    ds = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1")
     train_texts = [x for x in ds["train"]["text"] if x.strip()]
     val_texts = [x for x in ds["validation"]["text"] if x.strip()]
 

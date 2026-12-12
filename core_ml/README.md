@@ -9,6 +9,7 @@ encodings, and conv hybrids.
 core_ml/
 ├── train.py            Main entry: python core_ml/train.py +experiment=<name>
 ├── eval.py             Eval-only entry for Part 3 extrapolation
+├── collect_results.py  Gather every run's summary.json into results/results.csv
 ├── attention/          AttentionBase + variants (vanilla, sliding_window, linear, gqa)
 ├── pe/                 PEBase + variants (sinusoidal, rope, alibi, relative)
 ├── models/             GPT, TransformerBlock, ConvAttnBlock
@@ -36,7 +37,7 @@ Adding a PE follows the same pattern under `pe/`.
 | 2 Attention variants | 4-6 | `scripts/sweep_attention.sh` |
 | 3 Positional encodings | 7-9 | `scripts/sweep_pe.sh` |
 | 4 Conv hybrids | 9-11 | `scripts/train_hybrids.sh` |
-| 5 Logging table | 12-13 | Manual: W&B export -> LaTeX |
+| 5 Logging table | 12-13 | `python core_ml/collect_results.py` |
 
 ## Numerical-equivalence tests
 
@@ -59,6 +60,11 @@ What is checked (`tests/test_numerical_equivalence.py`, `tests/test_causality.py
   on `m − n` (the rotated Gram matrix is Toeplitz) — RoFormer's relative-position claim.
 - **Causality:** for every variant, perturbing the last token leaves all earlier
   outputs unchanged (fed the causal mask exactly as `GPT` feeds it).
+
+`tests/test_model.py` and `tests/test_pipeline.py` cover the assembled model and the
+entry points: whole-model causality for each attention/PE/block combination, the conv
+hybrid being wired in, float16 safety of linear attention, rejection of logit-bias PEs
+with linear attention, per-run checkpoints, eval reloading, and peak-memory resets.
 
 ## Equal-token-budget
 

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import hydra
+from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 import torch
 import wandb
@@ -30,6 +31,8 @@ def main(cfg: DictConfig):
 
     # Resolve to plain dicts so model code doesn't depend on OmegaConf.
     resolved = OmegaConf.to_container(cfg, resolve=True)
+
+    resolved["output_dir"] = HydraConfig.get().runtime.output_dir
 
     # Equal-token-budget: hold tokens-per-step constant by deriving the batch
     # size from tokens_per_batch // context_length. This makes context-length

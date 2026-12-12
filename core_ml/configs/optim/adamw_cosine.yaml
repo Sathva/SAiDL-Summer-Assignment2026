@@ -2,6 +2,6 @@ name: adamw_cosine
 lr: 3.0e-4
 weight_decay: 0.1
 betas: [0.9, 0.95]
-warmup_steps: 1000
+warmup_steps: 400
 min_lr: 3.0e-5
 grad_clip: 1.0

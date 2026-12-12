@@ -2,7 +2,9 @@
 import torch
 import torch.nn as nn
 
+from core_ml.attention import REGISTRY as ATTENTION_REGISTRY
 from core_ml.models.block import TransformerBlock
+from core_ml.models.conv_hybrid import ConvAttnBlock
 from core_ml.pe import build_pe
 
 
@@ -29,13 +31,29 @@ class GPT(nn.Module):
         self.pe = build_pe(pe_name, **pe_kwargs)
         self.pe_type = pe_name
 
+        # ALiBi/relative encode position only as a bias on the attention logits.
+        # An attention with no logits would silently train with no position
+        # information at all, so refuse the combination.
+        attn_name = attention_cfg["name"]
+        if hasattr(self.pe, "bias") and not ATTENTION_REGISTRY[attn_name].supports_logit_bias:
+            raise ValueError(
+                f"pe='{pe_name}' adds a bias to attention logits, but attention='{attn_name}' "
+                "has no logits to bias. Use pe=rope or pe=sinusoidal instead."
+            )
+
+        block_cls, block_kwargs = TransformerBlock, {}
+        if model_cfg.get("use_conv_module", False):
+            block_cls = ConvAttnBlock
+            block_kwargs["kernel_size"] = model_cfg["conv_kernel_size"]
+
         self.blocks = nn.ModuleList([
-            TransformerBlock(
+            block_cls(
                 d_model=d_model,
                 n_heads=n_heads,
                 d_ff=model_cfg["d_ff"],
                 dropout=model_cfg["dropout"],
                 attention_cfg=attention_cfg,
+                **block_kwargs,
             )
             for _ in range(model_cfg["n_layers"])
         ])

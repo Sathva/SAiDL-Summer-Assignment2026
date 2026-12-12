@@ -13,6 +13,10 @@ class AttentionBase(nn.Module, ABC):
     don't need it can ignore it.
     """
 
+    # False for variants with no attention logits, which therefore cannot use a
+    # bias-style PE (ALiBi, relative). GPT rejects that combination.
+    supports_logit_bias = True
+
     def __init__(self, d_model: int, n_heads: int, dropout: float = 0.0):
         super().__init__()
         assert d_model % n_heads == 0, f"d_model {d_model} not divisible by n_heads {n_heads}"

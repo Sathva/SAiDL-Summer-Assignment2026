@@ -4,13 +4,14 @@ Used for Part 3 PE extrapolation: train at ctx 512, eval at 512/1024/2048
 without re-training.
 
 Usage:
-    python core_ml/eval.py +experiment=part3_eval pe=rope context_length=2048 \
-        checkpoint=/path/to/ckpt.pt
+    python core_ml/eval.py pe=rope context_length=2048 \
+        checkpoint=/path/to/model_best.pt
 """
 import sys
 from pathlib import Path
 
 import hydra
+from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 import torch
 import wandb
@@ -19,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core_ml.data import build_wikitext2_loaders
 from core_ml.models import GPT
-from core_ml.train import evaluate, perplexity_from_loss, derive_batch_size
+from core_ml.train import evaluate, perplexity_from_loss, derive_batch_size, write_summary
 
 
 @hydra.main(version_base=None, config_path="configs", config_name="config")
@@ -45,6 +46,18 @@ def main(cfg: DictConfig):
     val_loss = evaluate(model, val_loader, device)
     ppl = perplexity_from_loss(val_loss)
     print(f"context_length={resolved['context_length']} val_loss={val_loss:.4f} ppl={ppl:.2f}")
+    write_summary(HydraConfig.get().runtime.output_dir, {
+        "kind": "eval",
+        "experiment_name": resolved["experiment_name"],
+        "seed": resolved["seed"],
+        "model": resolved["model"]["name"],
+        "attention": resolved["attention"]["name"],
+        "pe": resolved["pe"]["name"],
+        "context_length": resolved["context_length"],
+        "val_loss": val_loss,
+        "val_ppl": ppl,
+        "checkpoint": cfg.get("checkpoint"),
+    })
 
     wandb.init(project=resolved["wandb"]["project"],
                name=f"eval_{resolved['experiment_name']}_ctx{resolved['context_length']}",

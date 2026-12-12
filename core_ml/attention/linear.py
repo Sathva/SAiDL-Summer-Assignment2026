@@ -10,7 +10,9 @@ VALIDATE BEFORE TRAINING: on a tiny (B=1, T=4, D=8) tensor, the linear-attention
 output should be a reasonable approximation of vanilla attention's, especially
 with a smoothed kernel. If outputs are wildly different or NaN, you have a bug.
 
-TODO Day 4: complete and validate.
+Precision: the normaliser phi(q_t) . sum_{s<=t} phi(k_s) grows linearly with t and
+passes the float16 maximum (65504) at around 1000 tokens for d_head = 64, so the
+kernel computation always runs in float32, even under autocast.
 """
 import torch
 import torch.nn as nn
@@ -29,6 +31,8 @@ FEATURE_MAPS = {
 
 
 class LinearAttention(AttentionBase):
+    supports_logit_bias = False
+
     def __init__(self, d_model, n_heads, dropout=0.0, feature_map: str = "elu_plus_one"):
         super().__init__(d_model, n_heads, dropout)
         self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
@@ -44,24 +48,25 @@ class LinearAttention(AttentionBase):
         k = k.transpose(1, 2)
         v = v.transpose(1, 2)
 
-        # PE: RoPE applies here. ALiBi is not naturally compatible with linear
-        # attention (no logits to bias) -- document this in the report.
+        # PE: RoPE applies here. ALiBi/relative have no logits to bias, so GPT
+        # rejects them for this variant.
         if pe is not None and hasattr(pe, "apply_to_qk"):
             q, k = pe.apply_to_qk(q, k)
 
-        phi_q = self.phi(q)                       # (B, H, T, Dh)
-        phi_k = self.phi(k)
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            phi_q = self.phi(q.float())                   # (B, H, T, Dh)
+            phi_k = self.phi(k.float())
 
-        # Causal cumulative: KV[t] = sum_{s<=t} phi(k_s)^T v_s
-        # Implemented via einsum + cumsum across time dim.
-        kv = torch.einsum("bhtd,bhte->bhtde", phi_k, v)  # (B, H, T, Dh, Dh)
-        kv_cum = kv.cumsum(dim=2)                         # cumulative over T
+            # Causal cumulative: KV[t] = sum_{s<=t} phi(k_s)^T v_s
+            # Implemented via einsum + cumsum across time dim.
+            kv = torch.einsum("bhtd,bhte->bhtde", phi_k, v.float())  # (B, H, T, Dh, Dh)
+            kv_cum = kv.cumsum(dim=2)                     # cumulative over T
 
-        k_cum = phi_k.cumsum(dim=2)                       # (B, H, T, Dh)
+            k_cum = phi_k.cumsum(dim=2)                   # (B, H, T, Dh)
 
-        num = torch.einsum("bhtd,bhtde->bhte", phi_q, kv_cum)   # (B, H, T, Dh)
-        denom = torch.einsum("bhtd,bhtd->bht", phi_q, k_cum).unsqueeze(-1) + self.eps
+            num = torch.einsum("bhtd,bhtde->bhte", phi_q, kv_cum)   # (B, H, T, Dh)
+            denom = torch.einsum("bhtd,bhtd->bht", phi_q, k_cum).unsqueeze(-1) + self.eps
 
-        out = num / denom                                 # (B, H, T, Dh)
+            out = num / denom                             # (B, H, T, Dh)
         out = out.transpose(1, 2).reshape(B, T, D)
         return self.out(out)

@@ -1,10 +1,10 @@
 """Conv + Attention hybrid blocks (Part 4).
 
-Two designs to implement:
-1. ConvAttnBlock: depthwise-separable Conv1D inserted between attention and FFN.
-2. InterleavedBlock: every other layer is a pure Conv1D block instead of attention.
-
-TODO Day 9-10: implement.
+Designs:
+1. ConvAttnBlock: a causal depthwise-separable Conv1D module after each
+   attention + FFN block. Enabled by `use_conv_module: true` in the model config.
+2. InterleavedBlock (TODO): every other layer is a pure Conv1D block instead of
+   attention.
 """
 import torch.nn as nn
 
@@ -12,19 +12,24 @@ from core_ml.models.block import FeedForward, TransformerBlock
 
 
 class ConvModule(nn.Module):
-    """Conformer-style depthwise-separable Conv1D block."""
+    """Conformer-style depthwise-separable Conv1D block, made causal for an LM.
+
+    Two changes from Conformer, which is a bidirectional encoder: the depthwise
+    conv is padded on the left only, and BatchNorm is replaced by LayerNorm
+    because batch statistics are pooled over time and so include future tokens.
+    """
     def __init__(self, d_model: int, kernel_size: int = 31, dropout: float = 0.0):
         super().__init__()
         self.ln = nn.LayerNorm(d_model)
+        self.left_pad = kernel_size - 1
         # Pointwise -> GLU -> Depthwise -> norm -> activation -> pointwise -> dropout
         self.pw1 = nn.Conv1d(d_model, 2 * d_model, kernel_size=1)
         self.dw = nn.Conv1d(
             d_model, d_model,
             kernel_size=kernel_size,
-            padding=(kernel_size - 1) // 2,
             groups=d_model,
         )
-        self.bn = nn.BatchNorm1d(d_model)
+        self.norm = nn.LayerNorm(d_model)
         self.act = nn.SiLU()
         self.pw2 = nn.Conv1d(d_model, d_model, kernel_size=1)
         self.dropout = nn.Dropout(dropout)
@@ -34,15 +39,16 @@ class ConvModule(nn.Module):
         residual = x
         x = self.ln(x).transpose(1, 2)
         x = nn.functional.glu(self.pw1(x), dim=1)
-        x = self.dw(x)
-        x = self.act(self.bn(x))
+        x = self.dw(nn.functional.pad(x, (self.left_pad, 0)))
+        x = self.norm(x.transpose(1, 2)).transpose(1, 2)
+        x = self.act(x)
         x = self.pw2(x)
         x = self.dropout(x).transpose(1, 2)
         return residual + x
 
 
 class ConvAttnBlock(nn.Module):
-    """Attention -> Conv -> FFN within a single block (Conformer-lite)."""
+    """Attention -> FFN -> Conv within a single block (Conformer-lite)."""
     def __init__(self, d_model, n_heads, d_ff, dropout, attention_cfg, kernel_size=31):
         super().__init__()
         self.attn_block = TransformerBlock(d_model, n_heads, d_ff, dropout, attention_cfg)

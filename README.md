@@ -1,7 +1,8 @@
 # SAiDL Summer 2026 — Core ML
 
-Submission for the **Core ML** task of the SAiDL Summer 2026 induction assignment:
-a modular, long-context **decoder-only Transformer** built from scratch in PyTorch,
+Based on the **Core ML** task of the Summer 2026 induction assignment by the
+[Society for Artificial Intelligence and Deep Learning (SAiDL)](https://www.saidl.in),
+who hold the rights to the questions: a modular, long-context **decoder-only Transformer** built from scratch in PyTorch,
 used to run a controlled, **equal-token-budget** study of attention variants and
 positional encodings on WikiText-2.
 
@@ -30,8 +31,12 @@ architectural blocks swap independently** via small registries + Hydra configs:
 
 **Equal-token-budget:** `batch_size` is derived at runtime as
 `tokens_per_batch // context_length`, so with a fixed step count every run — at any
-context length — trains on the same number of tokens (~655M by default). This is what
+context length — trains on the same number of tokens (~65.5M by default, about 25 epochs). This is what
 makes context-length comparisons fair.
+
+**Compatibility:** ALiBi and relative encodings work by biasing attention logits.
+Linear attention has none, so those combinations raise an error; use RoPE or
+sinusoidal with `attention=linear`.
 
 ## Setup
 
@@ -54,7 +59,11 @@ pytest core_ml/tests -q
 - Sliding-window with `window ≥ seq_len` **==** vanilla causal attention.
 - GQA with `n_kv_heads == n_query_heads` **==** vanilla multi-head attention.
 - RoPE preserves norms and encodes purely **relative** position (Toeplitz Gram matrix).
-- All variants are **causal** (a perturbed future token never changes earlier outputs).
+- All variants are **causal** (a perturbed future token never changes earlier outputs),
+  including the full model with the conv hybrid.
+- Linear attention under float16 autocast matches float32 at long context.
+- The train/eval entry points run end to end on synthetic data (no download), and each
+  sweep job keeps its own checkpoint.
 
 ## Reproducing key results
 
@@ -70,11 +79,33 @@ python core_ml/train.py +experiment=part2_linear_ctx2048
 # Part 3: extrapolation — train @ L=512, eval @ 512 / 1024 / 2048 (4x)
 python core_ml/train.py +experiment=part3_alibi_train512
 python core_ml/eval.py  pe=alibi context_length=2048 \
-    checkpoint=outputs/<date>/<time>_part3_alibi_train512/model_final.pt
+    checkpoint=outputs/<date>/<time>_part3_alibi_train512/model_best.pt
 ```
 
-Training saves `model_final.pt` into its Hydra run directory so the extrapolation
-eval can reload the model without retraining. Hydra also writes the resolved config
+Each training run writes three files to its Hydra run directory:
+
+| File | Contents |
+|---|---|
+| `model_best.pt` | weights at the lowest validation loss; reloaded by the extrapolation eval |
+| `metrics.jsonl` | loss, gradient norm, learning rate and validation curves |
+| `summary.json` | final numbers: train/val loss, perplexity, peak memory, time per epoch, training and inference tokens/sec |
+
+Gather all runs into `results/results.csv` and print a Markdown table with:
+
+```bash
+python core_ml/collect_results.py
+```
+
+How to read the numbers:
+
+- `val_ppl` is from the best checkpoint, chosen on the same validation split.
+- `train_loss` uses those same weights with dropout off.
+- `train_tok_per_s` and `epoch_time_s` exclude validation and warm-up steps.
+- `inference_tok_per_s` is a full-context forward pass at batch size 1, not
+  token-by-token generation.
+
+Set `WANDB_MODE=disabled` to run without a W&B account; the local files are still
+written. Hydra also writes the resolved config
 and W&B run ID into `outputs/YYYY-MM-DD/HH-MM-SS_<name>/.hydra/` for every run.
 
 See `core_ml/README.md` for the per-part scripts and how to add a new variant.

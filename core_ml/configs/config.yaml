@@ -17,12 +17,15 @@ context_length: 1024
 # so the total training token budget is identical across context lengths and
 # variants. batch_size is DERIVED as tokens_per_batch // context_length at
 # runtime (see train.py); the value below is just the ctx=1024 reference.
-tokens_per_batch: 32768        # 32 * 1024
-batch_size: 32                 # overridden by the derived value at runtime
-max_steps: 20000
-eval_every: 1000
+# 16384 rather than 32768 so that linear attention, the most memory-hungry
+# variant, should fit on a 16 GB GPU.
+tokens_per_batch: 16384        # 16 * 1024
+batch_size: 16                 # overridden by the derived value at runtime
+max_steps: 4000                # ~65.5M tokens, ~25 epochs of WikiText-2
+eval_every: 200                # full validation pass; best checkpoint is kept
 log_every: 50
-save_checkpoint: true          # save model_final.pt into the Hydra run dir
+save_checkpoint: true          # save model_best.pt into the Hydra run dir
+checkpoint: null               # eval.py only: path to a model_best.pt to load
 
 wandb:
   project: saidl-coreml
