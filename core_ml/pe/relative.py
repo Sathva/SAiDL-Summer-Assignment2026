@@ -19,10 +19,8 @@ class RelativePE(PEBase):
         # Range of distances: [-max_distance, max_distance], total 2*max_distance + 1.
         self.bias_table = nn.Parameter(torch.zeros(n_heads, 2 * max_distance + 1))
 
-    def bias(self, T: int, device) -> torch.Tensor:
-        i = torch.arange(T, device=device).unsqueeze(1)
-        j = torch.arange(T, device=device).unsqueeze(0)
-        rel = (j - i).clamp(-self.max_distance, self.max_distance)
-        idx = rel + self.max_distance                        # (T, T), range [0, 2*max_distance]
-        b = self.bias_table[:, idx]                          # (H, T, T)
-        return b.unsqueeze(0)                                # (1, H, T, T)
+    def bias(self, q_pos: torch.Tensor, k_pos: torch.Tensor) -> torch.Tensor:
+        """(1, H, Q, K) bias for queries and keys at the given positions."""
+        rel = (k_pos[None, :] - q_pos[:, None]).clamp(-self.max_distance, self.max_distance)
+        idx = rel + self.max_distance                        # (Q, K), range [0, 2*max_distance]
+        return self.bias_table[:, idx].unsqueeze(0)

@@ -35,11 +35,12 @@ class RotaryPositionalEmbedding(PEBase):
         out = torch.stack((-x2, x1), dim=-1)
         return out.flatten(-2)
 
-    def apply_to_qk(self, q, k):
-        T = q.size(-2)
+    def apply_to_qk(self, q, k, offset: int = 0):
+        # offset: position of the first token, non-zero when generating with a cache.
+        end = offset + q.size(-2)
         # Interleave cos/sin to match full Dh.
-        cos = self.cos[:, :, :T, :].repeat_interleave(2, dim=-1)
-        sin = self.sin[:, :, :T, :].repeat_interleave(2, dim=-1)
+        cos = self.cos[:, :, offset:end, :].repeat_interleave(2, dim=-1)
+        sin = self.sin[:, :, offset:end, :].repeat_interleave(2, dim=-1)
         q = (q * cos) + (self._rotate_half(q) * sin)
         k = (k * cos) + (self._rotate_half(k) * sin)
         return q, k

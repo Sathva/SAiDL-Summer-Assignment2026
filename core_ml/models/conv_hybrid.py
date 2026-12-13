@@ -6,6 +6,7 @@ Designs:
 2. InterleavedBlock (TODO): every other layer is a pure Conv1D block instead of
    attention.
 """
+import torch
 import torch.nn as nn
 
 from core_ml.models.block import FeedForward, TransformerBlock
@@ -34,12 +35,18 @@ class ConvModule(nn.Module):
         self.pw2 = nn.Conv1d(d_model, d_model, kernel_size=1)
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, x):
+    def forward(self, x, cache=None):
         # x: (B, T, D) -> (B, D, T) for conv -> back
         residual = x
         x = self.ln(x).transpose(1, 2)
         x = nn.functional.glu(self.pw1(x), dim=1)
-        x = self.dw(nn.functional.pad(x, (self.left_pad, 0)))
+        if cache is not None and cache.tensors:
+            x = torch.cat([cache.tensors["x"], x], dim=2)      # the real left context
+        else:
+            x = nn.functional.pad(x, (self.left_pad, 0))
+        if cache is not None:
+            cache.tensors = {"x": x[:, :, x.size(2) - self.left_pad:].clone()}
+        x = self.dw(x)
         x = self.norm(x.transpose(1, 2)).transpose(1, 2)
         x = self.act(x)
         x = self.pw2(x)
@@ -54,7 +61,7 @@ class ConvAttnBlock(nn.Module):
         self.attn_block = TransformerBlock(d_model, n_heads, d_ff, dropout, attention_cfg)
         self.conv = ConvModule(d_model, kernel_size, dropout)
 
-    def forward(self, x, mask=None, pe=None):
-        x = self.attn_block(x, mask=mask, pe=pe)
-        x = self.conv(x)
+    def forward(self, x, mask=None, pe=None, cache=None):
+        x = self.attn_block(x, mask=mask, pe=pe, cache=cache)
+        x = self.conv(x, cache["conv"] if cache is not None else None)
         return x

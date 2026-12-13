@@ -23,6 +23,5 @@ class SinusoidalPE(PEBase):
         pe[:, 1::2] = torch.cos(position * div_term)
         self.register_buffer("pe", pe.unsqueeze(0), persistent=False)
 
-    def apply_to_embeddings(self, x):
-        T = x.size(1)
-        return x * self.embedding_scale + self.pe[:, :T]
+    def apply_to_embeddings(self, x, offset: int = 0):
+        return x * self.embedding_scale + self.pe[:, offset:offset + x.size(1)]

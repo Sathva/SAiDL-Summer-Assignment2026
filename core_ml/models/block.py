@@ -34,7 +34,8 @@ class TransformerBlock(nn.Module):
         self.attn = build_attention(attn_name, **attn_kwargs)
         self.ffn = FeedForward(d_model, d_ff, dropout)
 
-    def forward(self, x, mask=None, pe=None):
-        x = x + self.attn(self.ln1(x), mask=mask, pe=pe)
+    def forward(self, x, mask=None, pe=None, cache=None):
+        attn_cache = cache["attn"] if cache is not None else None
+        x = x + self.attn(self.ln1(x), mask=mask, pe=pe, cache=attn_cache)
         x = x + self.ffn(self.ln2(x))
         return x

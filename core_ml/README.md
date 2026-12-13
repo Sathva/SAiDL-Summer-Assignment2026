@@ -9,6 +9,7 @@ encodings, and conv hybrids.
 core_ml/
 ├── train.py            Main entry: python core_ml/train.py +experiment=<name>
 ├── eval.py             Eval-only entry for Part 3 extrapolation
+├── benchmark_generation.py  Generation speed and cache size per attention variant
 ├── collect_results.py  Gather every run's summary.json into results/results.csv
 ├── attention/          AttentionBase + variants (vanilla, sliding_window, linear, gqa)
 ├── pe/                 PEBase + variants (sinusoidal, rope, alibi, relative)
@@ -24,8 +25,11 @@ core_ml/
 
 1. Create `attention/my_attn.py`, subclass `AttentionBase`.
 2. Add it to `attention/__init__.py` `REGISTRY`.
-3. Create `configs/attention/my_attn.yaml` with at minimum `name: my_attn`.
-4. Run: `python core_ml/train.py attention=my_attn experiment_name=test_my_attn`.
+3. Support generation: when given a `cache` (see `attention/cache.py`), process only the
+   new tokens and advance `cache.pos`. Add the variant to `ATTENTION` in
+   `tests/test_model.py` so that causality and caching are tested.
+4. Create `configs/attention/my_attn.yaml` with at minimum `name: my_attn`.
+5. Run: `python core_ml/train.py attention=my_attn experiment_name=test_my_attn`.
 
 Adding a PE follows the same pattern under `pe/`.
 
@@ -65,6 +69,11 @@ What is checked (`tests/test_numerical_equivalence.py`, `tests/test_causality.py
 entry points: whole-model causality for each attention/PE/block combination, the conv
 hybrid being wired in, float16 safety of linear attention, rejection of logit-bias PEs
 with linear attention, per-run checkpoints, eval reloading, and peak-memory resets.
+
+`tests/test_fast_attention.py` checks the two optimisations against the slow versions
+they replace: the block-local sliding window against a banded T x T mask, and cached
+generation against a full forward pass. It also checks that the window's memory grows
+linearly with context, and the relative cache sizes.
 
 ## Equal-token-budget
 

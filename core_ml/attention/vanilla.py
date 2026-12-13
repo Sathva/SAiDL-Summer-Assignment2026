@@ -14,28 +14,33 @@ class VanillaAttention(AttentionBase):
         self.out = nn.Linear(d_model, d_model, bias=False)
         self.dropout = nn.Dropout(dropout)
 
-    def forward(self, x, mask=None, pe=None):
-        B, T, D = x.shape
-        qkv = self.qkv(x).reshape(B, T, 3, self.n_heads, self.d_head)
-        q, k, v = qkv.unbind(dim=2)               # each (B, T, H, Dh)
-        q = q.transpose(1, 2)                      # (B, H, T, Dh)
-        k = k.transpose(1, 2)
-        v = v.transpose(1, 2)
-
-        # PE hook: RoPE rotates q, k here. ALiBi adds bias to logits below.
+    def project(self, x, pe, offset):
+        """q, k, v as (B, H, T, Dh), with RoPE applied if that is the PE."""
+        B, T, _ = x.shape
+        q, k, v = self.qkv(x).reshape(B, T, 3, self.n_heads, self.d_head).unbind(dim=2)
+        q, k, v = q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2)
         if pe is not None and hasattr(pe, "apply_to_qk"):
-            q, k = pe.apply_to_qk(q, k)
+            q, k = pe.apply_to_qk(q, k, offset)
+        return q, k, v
 
-        logits = (q @ k.transpose(-2, -1)) / math.sqrt(self.d_head)  # (B, H, T, T)
-
-        if pe is not None and hasattr(pe, "bias"):
-            logits = logits + pe.bias(T, device=x.device)            # (1, H, T, T)
-
+    def attend(self, q, k, v, mask=None, bias=None):
+        """Softmax attention over the last two dims; leading dims are batch dims."""
+        logits = (q @ k.transpose(-2, -1)) / math.sqrt(self.d_head)
+        if bias is not None:
+            logits = logits + bias
         if mask is not None:
             logits = logits.masked_fill(~mask, float("-inf"))
+        return self.dropout(F.softmax(logits, dim=-1)) @ v
 
-        attn = F.softmax(logits, dim=-1)
-        attn = self.dropout(attn)
-        out = attn @ v                                                # (B, H, T, Dh)
-        out = out.transpose(1, 2).reshape(B, T, D)
-        return self.out(out)
+    def merge_heads(self, out):
+        B, _, T, _ = out.shape
+        return self.out(out.transpose(1, 2).reshape(B, T, self.d_model))
+
+    def forward(self, x, mask=None, pe=None, cache=None):
+        offset = cache.pos if cache is not None else 0
+        q, k, v = self.project(x, pe, offset)
+        if cache is not None:
+            k, v = cache.append_kv(k, v)
+        k_pos = torch.arange(k.size(2), device=x.device)
+        bias = self.logit_bias(pe, k_pos[offset:], k_pos)
+        return self.merge_heads(self.attend(q, k, v, mask, bias))

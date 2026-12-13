@@ -57,6 +57,9 @@ pytest core_ml/tests -q
 ```
 
 - Sliding-window with `window ≥ seq_len` **==** vanilla causal attention.
+- The block-local O(T·W) sliding window **==** full attention with a banded mask, in
+  outputs and gradients.
+- Cached generation **==** a full forward pass, for every attention/PE/block combination.
 - GQA with `n_kv_heads == n_query_heads` **==** vanilla multi-head attention.
 - RoPE preserves norms and encodes purely **relative** position (Toeplitz Gram matrix).
 - All variants are **causal** (a perturbed future token never changes earlier outputs),
@@ -102,7 +105,23 @@ How to read the numbers:
 - `train_loss` uses those same weights with dropout off.
 - `train_tok_per_s` and `epoch_time_s` exclude validation and warm-up steps.
 - `inference_tok_per_s` is a full-context forward pass at batch size 1, not
-  token-by-token generation.
+  token-by-token generation. For that, see below.
+
+### Generation speed
+
+Every variant supports cached generation (`model.generate`), but what it has to cache
+differs:
+
+| Attention | Cached per layer | Growth with context |
+|---|---|---|
+| vanilla | keys/values for all heads | linear |
+| GQA | keys/values for `n_kv_heads` heads | linear, half of vanilla by default |
+| sliding-window | keys/values of the last `window_size - 1` tokens | bounded |
+| linear | two running sums | constant |
+
+```bash
+python core_ml/benchmark_generation.py     # needs no training; writes results/generation.csv
+```
 
 Set `WANDB_MODE=disabled` to run without a W&B account; the local files are still
 written. Hydra also writes the resolved config

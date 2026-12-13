@@ -32,6 +32,7 @@ FEATURE_MAPS = {
 
 class LinearAttention(AttentionBase):
     supports_logit_bias = False
+    uses_mask = False
 
     def __init__(self, d_model, n_heads, dropout=0.0, feature_map: str = "elu_plus_one"):
         super().__init__(d_model, n_heads, dropout)
@@ -40,7 +41,7 @@ class LinearAttention(AttentionBase):
         self.phi = FEATURE_MAPS[feature_map]
         self.eps = 1e-6
 
-    def forward(self, x, mask=None, pe=None):
+    def forward(self, x, mask=None, pe=None, cache=None):
         B, T, D = x.shape
         qkv = self.qkv(x).reshape(B, T, 3, self.n_heads, self.d_head)
         q, k, v = qkv.unbind(dim=2)              # (B, T, H, Dh) each
@@ -51,7 +52,7 @@ class LinearAttention(AttentionBase):
         # PE: RoPE applies here. ALiBi/relative have no logits to bias, so GPT
         # rejects them for this variant.
         if pe is not None and hasattr(pe, "apply_to_qk"):
-            q, k = pe.apply_to_qk(q, k)
+            q, k = pe.apply_to_qk(q, k, cache.pos if cache is not None else 0)
 
         with torch.autocast(device_type=x.device.type, enabled=False):
             phi_q = self.phi(q.float())                   # (B, H, T, Dh)
@@ -63,6 +64,15 @@ class LinearAttention(AttentionBase):
             kv_cum = kv.cumsum(dim=2)                     # cumulative over T
 
             k_cum = phi_k.cumsum(dim=2)                   # (B, H, T, Dh)
+
+            if cache is not None:
+                # The two running sums are all the past this attention needs.
+                if cache.tensors:
+                    kv_cum = kv_cum + cache.tensors["kv_sum"]
+                    k_cum = k_cum + cache.tensors["k_sum"]
+                cache.tensors = {"kv_sum": kv_cum[:, :, -1:].clone(),
+                                 "k_sum": k_cum[:, :, -1:].clone()}
+                cache.pos += T
 
             num = torch.einsum("bhtd,bhtde->bhte", phi_q, kv_cum)   # (B, H, T, Dh)
             denom = torch.einsum("bhtd,bhtd->bht", phi_q, k_cum).unsqueeze(-1) + self.eps

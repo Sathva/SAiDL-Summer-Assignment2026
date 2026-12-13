@@ -3,6 +3,7 @@ import torch
 import torch.nn as nn
 
 from core_ml.attention import REGISTRY as ATTENTION_REGISTRY
+from core_ml.attention.cache import LayerCache
 from core_ml.models.block import TransformerBlock
 from core_ml.models.conv_hybrid import ConvAttnBlock
 from core_ml.pe import build_pe
@@ -35,6 +36,7 @@ class GPT(nn.Module):
         # An attention with no logits would silently train with no position
         # information at all, so refuse the combination.
         attn_name = attention_cfg["name"]
+        self.uses_mask = ATTENTION_REGISTRY[attn_name].uses_mask
         if hasattr(self.pe, "bias") and not ATTENTION_REGISTRY[attn_name].supports_logit_bias:
             raise ValueError(
                 f"pe='{pe_name}' adds a bias to attention logits, but attention='{attn_name}' "
@@ -74,18 +76,25 @@ class GPT(nn.Module):
             nn.init.normal_(m.weight, mean=0.0, std=0.02)
 
     @staticmethod
-    def causal_mask(T, device):
-        return torch.tril(torch.ones(T, T, dtype=torch.bool, device=device))
+    def causal_mask(T, device, past=0):
+        """(T, past + T): T new tokens attending to `past` cached ones and themselves."""
+        return torch.ones(T, past + T, dtype=torch.bool, device=device).tril(past)
 
-    def forward(self, idx, targets=None):
+    def init_cache(self, max_len):
+        """Empty generation cache for sequences of up to max_len tokens."""
+        return [{"attn": LayerCache(max_len), "conv": LayerCache(max_len)} for _ in self.blocks]
+
+    def forward(self, idx, targets=None, cache=None):
+        """With a cache, idx holds only the tokens after those already cached."""
         B, T = idx.shape
+        past = cache[0]["attn"].pos if cache is not None else 0
         x = self.tok_emb(idx)
-        x = self.pe.apply_to_embeddings(x)
+        x = self.pe.apply_to_embeddings(x, past)
         x = self.drop(x)
 
-        mask = self.causal_mask(T, idx.device)
-        for block in self.blocks:
-            x = block(x, mask=mask, pe=self.pe)
+        mask = self.causal_mask(T, idx.device, past) if self.uses_mask else None
+        for i, block in enumerate(self.blocks):
+            x = block(x, mask=mask, pe=self.pe, cache=cache[i] if cache is not None else None)
 
         x = self.ln_final(x)
         logits = self.lm_head(x)
@@ -98,6 +107,27 @@ class GPT(nn.Module):
                 ignore_index=-100,
             )
         return logits, loss
+
+    @torch.no_grad()
+    def generate(self, idx, max_new_tokens, temperature=1.0, use_cache=True):
+        """Append max_new_tokens sampled tokens to idx; temperature=0 is greedy.
+
+        use_cache=False reprocesses the whole sequence for every token. It gives
+        the same logits and exists to check and benchmark the cache."""
+        was_training = self.training
+        self.eval()
+        cache = self.init_cache(idx.size(1) + max_new_tokens) if use_cache else None
+        new = idx
+        for _ in range(max_new_tokens):
+            logits = self(new, cache=cache)[0][:, -1]
+            if temperature == 0:
+                token = logits.argmax(dim=-1, keepdim=True)
+            else:
+                token = torch.multinomial(torch.softmax(logits.float() / temperature, dim=-1), 1)
+            idx = torch.cat([idx, token], dim=1)
+            new = token if use_cache else idx
+        self.train(was_training)
+        return idx
 
     def num_params(self):
         return sum(p.numel() for p in self.parameters())

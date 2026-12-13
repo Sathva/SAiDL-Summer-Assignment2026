@@ -11,8 +11,9 @@ import torch.nn as nn
 class PEBase(nn.Module):
     """Default no-op. Subclasses override one of the following methods."""
 
-    def apply_to_embeddings(self, x: torch.Tensor) -> torch.Tensor:
+    def apply_to_embeddings(self, x: torch.Tensor, offset: int = 0) -> torch.Tensor:
         return x
 
-    # def apply_to_qk(self, q, k) -> (q, k):  # RoPE-style
-    # def bias(self, T, device) -> torch.Tensor:  # ALiBi / Relative style
+    # `offset` is the position of the first token; non-zero when generating with a cache.
+    # def apply_to_qk(self, q, k, offset=0) -> (q, k):  # RoPE-style
+    # def bias(self, q_pos, k_pos) -> (1, H, Q, K):  # ALiBi / Relative style

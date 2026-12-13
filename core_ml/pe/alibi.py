@@ -34,10 +34,7 @@ class ALiBi(PEBase):
             _power_of_2(2 * closest)[0::2][: n_heads - closest],
         ])
 
-    def bias(self, T: int, device) -> torch.Tensor:
-        # Returns (1, H, T, T) bias to be added to logits.
-        i = torch.arange(T, device=device).unsqueeze(0)
-        j = torch.arange(T, device=device).unsqueeze(1)
-        rel = -(j - i).abs().float()                       # (T, T), negative distance
-        slopes = self.slopes.to(device).view(1, self.n_heads, 1, 1)
-        return slopes * rel.unsqueeze(0).unsqueeze(0)      # (1, H, T, T)
+    def bias(self, q_pos: torch.Tensor, k_pos: torch.Tensor) -> torch.Tensor:
+        """(1, H, Q, K) bias for queries and keys at the given positions."""
+        rel = -(q_pos[:, None] - k_pos[None, :]).abs().float()   # (Q, K), negative distance
+        return self.slopes.view(1, self.n_heads, 1, 1) * rel
