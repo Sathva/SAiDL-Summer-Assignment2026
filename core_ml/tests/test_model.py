@@ -2,6 +2,8 @@
 
 Run from the repo root:  pytest core_ml/tests -q
 """
+import math
+
 import pytest
 import torch
 
@@ -68,3 +70,27 @@ def test_linear_attention_does_not_overflow_in_float16():
         half = attn(x)
     assert half.dtype == torch.float16  # autocast really was active
     assert torch.allclose(half.float(), full, atol=1e-2)
+
+
+@torch.no_grad()
+def test_sinusoidal_scales_embeddings_by_sqrt_d_model():
+    """x * sqrt(d_model) + PE, as in section 3.4 of Attention Is All You Need."""
+    pe = GPT(BASE, ATTENTION["vanilla"], dict(name="sinusoidal")).pe
+    x = torch.randn(2, 10, BASE["d_model"])
+    position = pe.apply_to_embeddings(torch.zeros_like(x))
+    assert torch.allclose(pe.apply_to_embeddings(x) - position,
+                          x * math.sqrt(BASE["d_model"]), atol=1e-5)
+
+
+@pytest.mark.parametrize("pe", PES)
+@torch.no_grad()
+def test_position_signal_does_not_drown_tokens(pe):
+    """At the real model width, whatever a PE adds to the embeddings must be
+    comparable in size to the token signal it is added to."""
+    torch.manual_seed(0)
+    cfg = dict(BASE, n_layers=1, d_model=256, vocab_size=1000)
+    model = GPT(cfg, ATTENTION["vanilla"], dict(name=pe))
+    emb = model.tok_emb(torch.randint(0, 1000, (1, 64)))
+    position = model.pe.apply_to_embeddings(torch.zeros_like(emb))
+    token = model.pe.apply_to_embeddings(emb) - position
+    assert position.norm(dim=-1).mean() < 4 * token.norm(dim=-1).mean()
