@@ -5,3 +5,5 @@ betas: [0.9, 0.95]
 warmup_steps: 400
 min_lr: 3.0e-5
 grad_clip: 1.0
+# Learned relative-position table only (pe=relative); see build_optimizer.
+bias_table_lr_mult: 30.0

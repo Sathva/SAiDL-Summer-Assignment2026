@@ -53,7 +53,8 @@ def train(model, train_loader, val_loader, cfg, device) -> dict:
     model.to(device)
     model.train()
     optim_cfg = cfg["optim"]
-    opt = build_optimizer(model, optim_cfg["lr"], optim_cfg["weight_decay"], optim_cfg["betas"])
+    opt = build_optimizer(model, optim_cfg["lr"], optim_cfg["weight_decay"], optim_cfg["betas"],
+                          bias_table_lr_mult=optim_cfg.get("bias_table_lr_mult", 1.0))
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
 
     metrics_file = open(out_dir / "metrics.jsonl", "w")
@@ -89,7 +90,7 @@ def train(model, train_loader, val_loader, cfg, device) -> dict:
         lr = lr_at_step(step, optim_cfg["warmup_steps"], max_steps,
                         optim_cfg["lr"], optim_cfg["min_lr"])
         for g in opt.param_groups:
-            g["lr"] = lr
+            g["lr"] = lr * g["lr_mult"]
 
         opt.zero_grad(set_to_none=True)
         with torch.amp.autocast("cuda", enabled=use_amp):
