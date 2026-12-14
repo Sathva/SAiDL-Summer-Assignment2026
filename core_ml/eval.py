@@ -1,7 +1,8 @@
 """Standalone eval entry point.
 
 Used for Part 3 PE extrapolation: train at ctx 512, eval at 512/1024/2048
-without re-training.
+without re-training. `split=test` scores the test split, which no other script reads;
+keep it for final numbers.
 
 Usage:
     python core_ml/eval.py pe=rope context_length=2048 \
@@ -32,10 +33,11 @@ def main(cfg: DictConfig):
     # given context length matches what training used.
     resolved["batch_size"] = derive_batch_size(resolved)
 
-    _, val_loader, _ = build_wikitext2_loaders(
+    _, loader, _ = build_wikitext2_loaders(
         vocab_size=resolved["model"]["vocab_size"],
         context_length=resolved["context_length"],
         batch_size=resolved["batch_size"],
+        eval_split=resolved["split"],
     )
     model = GPT(resolved["model"], resolved["attention"], resolved["pe"]).to(device)
 
@@ -43,9 +45,11 @@ def main(cfg: DictConfig):
         sd = torch.load(cfg.checkpoint, map_location=device)
         model.load_state_dict(sd)
 
-    val_loss = evaluate(model, val_loader, device)
-    ppl = perplexity_from_loss(val_loss)
-    print(f"context_length={resolved['context_length']} val_loss={val_loss:.4f} ppl={ppl:.2f}")
+    # Separate columns, so a test score can never be mistaken for a validation one.
+    prefix = "test" if resolved["split"] == "test" else "val"
+    loss = evaluate(model, loader, device)
+    ppl = perplexity_from_loss(loss)
+    print(f"context_length={resolved['context_length']} {prefix}_loss={loss:.4f} ppl={ppl:.2f}")
     write_summary(HydraConfig.get().runtime.output_dir, {
         "kind": "eval",
         "experiment_name": resolved["experiment_name"],
@@ -54,8 +58,8 @@ def main(cfg: DictConfig):
         "attention": resolved["attention"]["name"],
         "pe": resolved["pe"]["name"],
         "context_length": resolved["context_length"],
-        "val_loss": val_loss,
-        "val_ppl": ppl,
+        f"{prefix}_loss": loss,
+        f"{prefix}_ppl": ppl,
         "checkpoint": cfg.get("checkpoint"),
     })
 
@@ -63,7 +67,7 @@ def main(cfg: DictConfig):
                name=f"eval_{resolved['experiment_name']}_ctx{resolved['context_length']}",
                tags=list(resolved["wandb"]["tags"]) + ["eval"],
                config=resolved)
-    wandb.log({"eval/loss": val_loss, "eval/ppl": ppl,
+    wandb.log({"eval/loss": loss, "eval/ppl": ppl,
                "eval/context_length": resolved["context_length"]})
     wandb.finish()
 

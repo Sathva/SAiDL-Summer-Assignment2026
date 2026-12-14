@@ -4,8 +4,6 @@ Cleanest reference: nanoGPT's implementation, ~15 lines.
 The math (RoFormer 3.1-3.4): treat consecutive dim pairs (2i, 2i+1) as a complex
 number, rotate by angle theta_i * position. Equivalent in real arithmetic to
 multiplying by a 2x2 rotation matrix per pair.
-
-TODO Day 7: implement.
 """
 import torch
 from core_ml.pe.base import PEBase

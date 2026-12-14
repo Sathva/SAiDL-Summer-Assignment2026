@@ -1,9 +1,10 @@
-"""Relative Position Representations (Shaw et al., 2018).
+"""Learned relative position bias: one scalar per (head, distance), added to the
+attention logits and shared by all layers. Distances are clipped at max_distance.
 
-Learned bias term per relative distance, clipped at max_distance. Per-head OR
-shared across heads -- the assignment doesn't specify, default to per-head.
+This is the T5 form of the idea without its distance buckets. Shaw et al. (2018),
+who introduced relative positions, learn vectors added to the keys and values.
 
-TODO Day 7: implement.
+The table needs its own learning rate; see train/optim.py.
 """
 import torch
 import torch.nn as nn

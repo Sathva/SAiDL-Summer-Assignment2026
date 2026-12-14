@@ -26,6 +26,7 @@ eval_every: 200                # full validation pass; best checkpoint is kept
 log_every: 50
 save_checkpoint: true          # save model_best.pt into the Hydra run dir
 checkpoint: null               # eval.py only: path to a model_best.pt to load
+split: validation              # eval.py only: validation, or test for final numbers
 
 wandb:
   project: saidl-coreml

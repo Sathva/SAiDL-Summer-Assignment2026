@@ -37,7 +37,7 @@ def measure_inference(model, context_length, device, mixed_precision=True, n_rep
     """Latency and tokens/sec of a full-context forward pass at batch size 1.
 
     This is the cost of *processing* a context, not of generating text token by
-    token: there is no KV cache yet, so GQA's main benefit does not show here."""
+    token, where the KV cache matters. For that, see benchmark_generation.py."""
     was_training = model.training
     model.eval()
     ids = torch.randint(0, model.cfg["vocab_size"], (1, context_length), device=device)

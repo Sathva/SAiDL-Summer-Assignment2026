@@ -11,6 +11,7 @@ core_ml/
 ├── eval.py             Eval-only entry for Part 3 extrapolation
 ├── benchmark_generation.py  Generation speed and cache size per attention variant
 ├── collect_results.py  Gather every run's summary.json into results/results.csv
+├── plot_results.py     Draw the README figures from results/
 ├── attention/          AttentionBase + variants (vanilla, sliding_window, linear, gqa)
 ├── pe/                 PEBase + variants (sinusoidal, rope, alibi, relative)
 ├── models/             GPT, TransformerBlock, conv hybrids (ConvAttnBlock, ConvBlock)
@@ -35,13 +36,14 @@ Adding a PE follows the same pattern under `pe/`.
 
 ## Parts
 
-| Part | Day | Script |
-|---|---|---|
-| 1 Baseline | 2 | `scripts/train_baseline.sh` |
-| 2 Attention variants | 4-6 | `scripts/sweep_attention.sh` |
-| 3 Positional encodings | 7-9 | `scripts/sweep_pe.sh` |
-| 4 Conv hybrids | 9-11 | `scripts/train_hybrids.sh` |
-| 5 Logging table | 12-13 | `python core_ml/collect_results.py` |
+| Part | Script |
+|---|---|
+| 1 Baseline | `scripts/train_baseline.sh` |
+| 2 Attention variants | `scripts/sweep_attention.sh` |
+| 3 Positional encodings | `scripts/sweep_pe.sh` |
+| 4 Conv hybrids | `scripts/train_hybrids.sh` |
+| 5 Logging table | `python core_ml/collect_results.py` |
+| Final test-split comparison | `scripts/final_test.sh` |
 
 ## Numerical-equivalence tests
 

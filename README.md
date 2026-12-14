@@ -7,16 +7,109 @@ used to run a controlled, **equal-token-budget** study of attention variants and
 positional encodings on WikiText-2.
 
 The study characterises the **perplexity / memory / throughput** trade-offs of each
-variant and its **length-extrapolation** behaviour, and every variant is checked
-against vanilla attention with **numerical-equivalence tests** before any result is
-trusted.
+variant and its **length-extrapolation** behaviour. Every variant is tested for causality,
+and wherever it should reduce to vanilla attention, a **numerical-equivalence test** checks
+that it does.
+
+## Results
+
+Every run trains a 4-layer, 5.2M-parameter model for 4,000 steps on 65.5M tokens, on one
+Kaggle T4. Perplexity is on the **validation** split (lower is better). Where a table shows
+±, it is the mean and standard deviation of three seeds.
+
+**In short:** sliding-window attention with a learned relative position bias was the best
+combination. At 1,024 tokens it reached a perplexity of 91.7, against 147.0 for the
+vanilla-attention, sinusoidal baseline (one seed), while training 1.5x faster with 32% less
+memory. Adding convolution did not help.
+
+### Attention variants
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="results/figures/attention_tradeoffs_dark.png">
+  <img alt="Perplexity, training speed and memory of four attention variants at 512, 1024 and 2048 tokens" src="results/figures/attention_tradeoffs_light.png">
+</picture>
+
+GQA is hidden behind vanilla in the speed and memory panels, because the two are almost
+identical there. One seed each, sinusoidal positions; cells show 512 / 1,024 / 2,048 tokens.
+
+| Attention | Perplexity | Training tokens/s | Peak memory (MB) |
+|---|---|---|---|
+| Vanilla | 132.5 / 147.0 / 163.4 | 138k / 95k / 54k | 3,110 / 4,009 / 5,813 |
+| **Sliding window (128)** | 132.2 / 144.5 / 161.5 | 163k / 163k / 163k | 2,725 / 2,726 / 2,727 |
+| GQA (4 query, 2 key/value heads) | 133.4 / 148.4 / 167.8 | 137k / 94k / 54k | 3,138 / 4,037 / 5,841 |
+| Linear (elu + 1) | 156.9 / 173.0 / 185.0 | 35k / 34k / 34k | 8,412 / 8,412 / 8,412 |
+
+- **Sliding window matches vanilla's perplexity at a fixed cost.** At 2,048 tokens it trains
+  3x faster with 53% less memory. Its small perplexity lead is too close to call on one seed.
+- **Linear attention scales as promised but starts from a high cost.** Speed and memory do
+  not change with context, yet it is the slowest and largest at every length tested. This
+  implementation stores a running sum of key-value outer products for every token.
+- **GQA pays off in generation, not training.** It halves the key/value cache for 1-3%
+  higher perplexity.
+
+**Generation.** At 4,096 tokens, caching makes vanilla generation 13x faster for one sequence
+and 191x faster for a batch of 16. Per sequence, the cache takes 16 MB for vanilla, 8 MB for
+GQA, 0.5 MB for sliding window and 0.25 MB for linear. With a cache, all four generate at
+similar speeds, so these numbers do not rank them. Full table:
+[`results/part2_generation.csv`](results/part2_generation.csv).
+
+### Positional encodings
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="results/figures/positional_extrapolation_dark.png">
+  <img alt="Validation perplexity of four positional encodings trained at 512 tokens and tested up to 2048" src="results/figures/positional_extrapolation_light.png">
+</picture>
+
+Vanilla attention, trained at 512 tokens, then tested on longer contexts without retraining:
+
+| Encoding | 512 | 1,024 | 2,048 | Change, 512 to 2,048 |
+|---|---|---|---|---|
+| **Learned relative bias** | 91.3 ± 0.3 | 90.2 ± 0.3 | 90.9 ± 0.3 | -0.5% |
+| ALiBi | 96.6 ± 0.9 | 94.9 ± 1.0 | 93.9 ± 1.1 | -2.8% |
+| RoPE | 95.9 ± 1.1 | 119.2 ± 0.8 | 172.7 ± 7.6 | +80% |
+| Sinusoidal | 131.1 ± 1.2 | 183.3 ± 3.6 | 249.3 ± 6.4 | +90% |
+
+- **Relative bias and ALiBi hold up at 4x the training length.** RoPE ties with ALiBi at 512
+  tokens, then degrades.
+- **Relative bias trains about 26% slower** than ALiBi with vanilla attention (88k against
+  119k tokens/s).
+
+**The relative bias first came last.** It scored 138.3 at 512 tokens, worse than sinusoidal.
+In all three seeds, every head's learned values had stopped at about ±0.62. The learning-rate
+schedule adds up to only about 0.65, and Adam moves a parameter by roughly the learning rate
+per step, so the table could not reach the values it needed. Giving it 30x the base learning
+rate, and no weight decay, brought it to 91.3. The multiplier came from short trial runs, and
+no other encoding was tuned this way. The original runs are in
+[`results/part3_relative_before_fix.csv`](results/part3_relative_before_fix.csv).
+
+### Convolution hybrids
+
+Sliding window and relative bias at 1,024 tokens:
+
+| Model | Perplexity | Training tokens/s | Peak memory (MB) | Parameters |
+|---|---|---|---|---|
+| **No convolution** | 91.7 ± 0.3 | 142k | 2,723 | 5.20M |
+| Convolution after every attention block | 94.3 ± 0.6 | 103k | 3,104 | 6.03M |
+| Convolution replacing attention in 2 of 4 layers | 97.5 ± 2.2 | 160k | 2,538 | 5.09M |
+
+Neither design improved perplexity. The interleaved model is a trade: 13% faster and 7%
+smaller for 6% higher perplexity. One possible reason, not tested here, is that a 128-token
+window with a learned bias already captures local context well.
+
+### Limitations
+
+- The validation split chose both the checkpoints and the designs, so these scores are
+  slightly optimistic.
+- The attention comparison has one seed. Differences of 1-2% there may be noise.
+- These are small models on a small dataset, with one window size (128) and one convolution
+  width (31). The ranking may change at a larger scale.
 
 ## What's here
 
 - **`core_ml/`** — the model, attention/PE/conv-hybrid variants, data, training,
   configs, and the numerical-equivalence + causality test suite.
-- **`report/core_ml/`** — the LaTeX report (intro, baseline, attention variants,
-  positional encodings, conv hybrids, summary).
+- **`results/`** — the recorded numbers behind the tables above, and the figures.
+- **`report/core_ml/`** — outline of a LaTeX report; only the introduction is written.
 
 ## Design
 
@@ -26,7 +119,7 @@ architectural blocks swap independently** via small registries + Hydra configs:
 | Axis | Variants | Swap with |
 |---|---|---|
 | Attention | vanilla, sliding-window, linear (kernelized), GQA/MQA | `attention=<name>` |
-| Positional encoding | sinusoidal, RoPE, ALiBi, relative | `pe=<name>` |
+| Positional encoding | sinusoidal, RoPE, ALiBi, learned relative bias (T5-style, no buckets) | `pe=<name>` |
 | Block | Transformer (`baseline`), conv after every attention block (`hybrid_conv_attn`), conv and attention layers interleaved (`hybrid_interleaved`) | `model=<name>` |
 
 **Equal-token-budget:** `batch_size` is derived at runtime as
@@ -86,8 +179,14 @@ python core_ml/eval.py  pe=alibi context_length=2048 \
 ```
 
 ```bash
+# Part 3 in full: every encoding, trained once and tested at three lengths
+bash core_ml/scripts/sweep_pe.sh 1           # the argument is the seed
+
 # Part 4: no conv / conv after every attention block / conv replacing layers 0 and 2
-bash core_ml/scripts/train_hybrids.sh 1      # the argument is the seed
+bash core_ml/scripts/train_hybrids.sh 1
+
+# Baseline against best model on the held-out test split
+bash core_ml/scripts/final_test.sh 1
 ```
 
 Each training run writes three files to its Hydra run directory:
@@ -103,6 +202,8 @@ Gather all runs into `results/results.csv` and print a Markdown table with:
 ```bash
 python core_ml/collect_results.py
 ```
+
+`python core_ml/plot_results.py` redraws the figures from the recorded CSVs in `results/`.
 
 How to read the numbers:
 

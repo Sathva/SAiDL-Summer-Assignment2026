@@ -67,6 +67,37 @@ def test_dataset_uses_namespaced_hub_id(tmp_path, monkeypatch):
     assert torch.equal(x[:, 1:], y[:, :-1])
 
 
+@pytest.mark.parametrize("split,words", [("validation", "b"), ("test", "c")])
+def test_eval_split_selects_the_right_text(tmp_path, monkeypatch, split, words):
+    """Each split is read and cached separately, and test is never the default."""
+    texts = {"train": ["a b c"] * 40, "validation": ["b b b"] * 40, "test": ["c c c"] * 40}
+    monkeypatch.setattr(wikitext, "load_dataset",
+                        lambda *a: {s: {"text": t} for s, t in texts.items()})
+    monkeypatch.setattr(wikitext, "CACHE", tmp_path)
+    for _ in range(2):                        # the second time is read from the cache
+        _, loader, tokenizer = wikitext.build_wikitext2_loaders(
+            60, 8, 2, num_workers=0, eval_split=split)
+        assert set(tokenizer.decode(next(iter(loader))[0][0].tolist()).split()) == {words}
+    _, default, _ = wikitext.build_wikitext2_loaders(60, 8, 2, num_workers=0)
+    assert set(tokenizer.decode(next(iter(default))[0][0].tolist()).split()) == {"b"}
+    with pytest.raises(ValueError, match="eval_split"):
+        wikitext.build_wikitext2_loaders(60, 8, 2, num_workers=0, eval_split="dev")
+
+
+def test_test_scores_get_their_own_columns(tmp_path, monkeypatch):
+    asked = []
+    original = _fake_loaders
+    monkeypatch.setattr(sys.modules[__name__], "_fake_loaders",
+                        lambda *a, **k: asked.append(k.get("eval_split")) or original(*a, **k))
+    for split in ("validation", "test"):
+        _run("eval", [*TINY, f"split={split}", f"hydra.run.dir=outputs/{split}"], monkeypatch)
+    assert asked == ["validation", "test"]
+    val, test = (json.loads((tmp_path / "outputs" / s / "summary.json").read_text())
+                 for s in ("validation", "test"))
+    assert "val_ppl" in val and "test_ppl" not in val
+    assert "test_ppl" in test and "val_ppl" not in test
+
+
 def test_sweep_keeps_one_checkpoint_per_run_and_eval_loads_it(tmp_path, monkeypatch, capsys):
     _run("train", ["-m", "seed=1,2", *TINY], monkeypatch)
     ckpts = sorted(tmp_path.glob("multirun/**/model_best.pt"))

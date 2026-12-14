@@ -36,37 +36,38 @@ class TokenWindowDataset(Dataset):
 
 
 def build_wikitext2_loaders(vocab_size: int, context_length: int, batch_size: int,
-                             tokenizer_path: str = None, num_workers: int = 2):
+                             tokenizer_path: str = None, num_workers: int = 2,
+                             eval_split: str = "validation"):
+    """Returns (train_loader, eval_loader, tokenizer); eval_split is "validation" or "test"."""
+    if eval_split not in ("validation", "test"):
+        raise ValueError(f"eval_split must be 'validation' or 'test', got '{eval_split}'")
     if tokenizer_path is None:
         tokenizer_path = str(CACHE / f"tokenizer_v{vocab_size}.json")
 
     ds = load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1")
-    train_texts = [x for x in ds["train"]["text"] if x.strip()]
-    val_texts = [x for x in ds["validation"]["text"] if x.strip()]
 
-    tokenizer = load_or_train(vocab_size, tokenizer_path, train_texts=iter(train_texts))
+    def texts(split):
+        return [x for x in ds[split]["text"] if x.strip()]
 
-    def encode_all(texts):
+    # The tokenizer is trained on the training split only.
+    tokenizer = load_or_train(vocab_size, tokenizer_path, train_texts=iter(texts("train")))
+
+    def token_ids(split, short_name):
+        cache = CACHE / f"{short_name}_v{vocab_size}.pt"
+        if cache.exists():
+            return torch.load(cache)
         ids = []
-        for t in texts:
+        for t in texts(split):
             ids.extend(tokenizer.encode(t).ids)
-        return torch.tensor(ids, dtype=torch.long)
+        ids = torch.tensor(ids, dtype=torch.long)
+        torch.save(ids, cache)
+        return ids
 
-    cache_train = CACHE / f"train_v{vocab_size}.pt"
-    cache_val = CACHE / f"val_v{vocab_size}.pt"
-    if cache_train.exists() and cache_val.exists():
-        train_ids = torch.load(cache_train)
-        val_ids = torch.load(cache_val)
-    else:
-        train_ids = encode_all(train_texts)
-        val_ids = encode_all(val_texts)
-        torch.save(train_ids, cache_train)
-        torch.save(val_ids, cache_val)
-
-    train_ds = TokenWindowDataset(train_ids, context_length)
-    val_ds = TokenWindowDataset(val_ids, context_length)
+    train_ds = TokenWindowDataset(token_ids("train", "train"), context_length)
+    eval_ids = token_ids(eval_split, "val" if eval_split == "validation" else "test")
+    eval_ds = TokenWindowDataset(eval_ids, context_length)
     train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True,
                               num_workers=num_workers, drop_last=True)
-    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False,
-                            num_workers=num_workers, drop_last=True)
-    return train_loader, val_loader, tokenizer
+    eval_loader = DataLoader(eval_ds, batch_size=batch_size, shuffle=False,
+                             num_workers=num_workers, drop_last=True)
+    return train_loader, eval_loader, tokenizer

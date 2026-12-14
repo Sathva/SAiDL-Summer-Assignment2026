@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Day 6: Part 2 -- attention variants x context lengths.
+# Part 2 -- attention variants x context lengths.
 # 4 attentions x 3 context lengths = 12 runs. Hydra -m runs them sequentially.
 set -e
 cd "$(dirname "$0")/../.."

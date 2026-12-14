@@ -9,7 +9,7 @@ SEED="${1:-42}"
 shift || true
 
 for MODEL in ${MODELS:-baseline hybrid_conv_attn hybrid_interleaved}; do
-    python core_ml/train.py model=$MODEL attention=sliding_window pe=alibi \
+    python core_ml/train.py model=$MODEL attention=sliding_window pe=relative \
         context_length=1024 seed=$SEED experiment_name=part4_$MODEL \
         hydra.run.dir="outputs/part4/${MODEL}_seed${SEED}" "$@"
 done

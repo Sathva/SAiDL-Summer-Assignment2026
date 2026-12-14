@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 TABLE = ["kind", "experiment_name", "attention", "pe", "context_length", "seed", "train_loss",
-         "val_loss", "val_ppl", "peak_memory_mb", "epoch_time_s", "train_tok_per_s",
+         "val_loss", "val_ppl", "test_ppl", "peak_memory_mb", "epoch_time_s", "train_tok_per_s",
          "inference_tok_per_s"]
 
 

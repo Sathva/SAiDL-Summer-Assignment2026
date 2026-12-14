@@ -1,0 +1,13 @@
+kind,experiment_name,attention,pe,context_length,seed,train_loss,val_loss,val_ppl,peak_memory_mb,epoch_time_s,train_tok_per_s,inference_tok_per_s
+train,part2_sweep,gqa,sinusoidal,512,42,4.431,4.894,133.4,3138,19.27,136891,115945
+train,part2_sweep,gqa,sinusoidal,1024,42,4.54,5,148.4,4037,28.15,93721,231588
+train,part2_sweep,gqa,sinusoidal,2048,42,4.765,5.123,167.8,5841,48.99,53844,147884
+train,part2_sweep,linear,sinusoidal,512,42,4.641,5.055,156.9,8412,75.71,34841,92933
+train,part2_sweep,linear,sinusoidal,1024,42,4.724,5.153,173,8412,76.48,34488,98416
+train,part2_sweep,linear,sinusoidal,2048,42,4.846,5.221,185,8412,77.99,33824,98139
+train,part2_sweep,sliding_window,sinusoidal,512,42,4.45,4.884,132.2,2725,16.22,162624,105934
+train,part2_sweep,sliding_window,sinusoidal,1024,42,4.517,4.973,144.5,2726,16.2,162813,203812
+train,part2_sweep,sliding_window,sinusoidal,2048,42,4.687,5.085,161.5,2727,16.21,162730,389614
+train,part2_sweep,vanilla,sinusoidal,512,42,4.447,4.887,132.5,3110,19.1,138138,138996
+train,part2_sweep,vanilla,sinusoidal,1024,42,4.541,4.99,147,4009,27.89,94573,257148
+train,part2_sweep,vanilla,sinusoidal,2048,42,4.708,5.096,163.4,5813,48.66,54208,148139

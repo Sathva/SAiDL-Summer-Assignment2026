@@ -4,8 +4,6 @@ Bias attention logits by -m * |i - j| where m is a per-head slope from a fixed
 geometric sequence (2^{-8/n_heads}). Zero learned parameters. Extrapolates
 naturally to longer sequences because the bias is defined for any relative
 distance.
-
-TODO Day 7: implement.
 """
 import torch
 from core_ml.pe.base import PEBase
