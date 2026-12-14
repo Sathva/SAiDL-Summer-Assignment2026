@@ -13,7 +13,7 @@ core_ml/
 ├── collect_results.py  Gather every run's summary.json into results/results.csv
 ├── attention/          AttentionBase + variants (vanilla, sliding_window, linear, gqa)
 ├── pe/                 PEBase + variants (sinusoidal, rope, alibi, relative)
-├── models/             GPT, TransformerBlock, ConvAttnBlock
+├── models/             GPT, TransformerBlock, conv hybrids (ConvAttnBlock, ConvBlock)
 ├── data/               WikiText-2 loader + tokenizer
 ├── train/              Trainer, optimizer, metrics, equal-token-budget helper
 ├── tests/              Numerical-equivalence + causality tests (pytest)
@@ -66,8 +66,8 @@ What is checked (`tests/test_numerical_equivalence.py`, `tests/test_causality.py
   outputs unchanged (fed the causal mask exactly as `GPT` feeds it).
 
 `tests/test_model.py` and `tests/test_pipeline.py` cover the assembled model and the
-entry points: whole-model causality for each attention/PE/block combination, the conv
-hybrid being wired in, float16 safety of linear attention, rejection of logit-bias PEs
+entry points: whole-model causality for each attention/PE/block combination, both conv
+hybrids being wired in, float16 safety of linear attention, rejection of logit-bias PEs
 with linear attention, per-run checkpoints, eval reloading, and peak-memory resets.
 
 `tests/test_fast_attention.py` checks the two optimisations against the slow versions

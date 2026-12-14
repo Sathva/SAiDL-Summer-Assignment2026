@@ -1,10 +1,9 @@
 # @package _global_
-# Best attention + best PE + Conv hybrid module. Update these defaults after
-# Parts 2 and 3 conclude.
+# Conv after every attention block, with the best attention (Part 2) and PE (Part 3).
 defaults:
   - override /model: hybrid_conv_attn
-  - override /attention: gqa
-  - override /pe: rope
+  - override /attention: sliding_window
+  - override /pe: alibi
 
 experiment_name: part4_hybrid_conv_attn
 context_length: 1024

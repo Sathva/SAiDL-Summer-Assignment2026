@@ -27,7 +27,7 @@ architectural blocks swap independently** via small registries + Hydra configs:
 |---|---|---|
 | Attention | vanilla, sliding-window, linear (kernelized), GQA/MQA | `attention=<name>` |
 | Positional encoding | sinusoidal, RoPE, ALiBi, relative | `pe=<name>` |
-| Block | Transformer, Conv+Attention hybrid | `model=<name>` |
+| Block | Transformer (`baseline`), conv after every attention block (`hybrid_conv_attn`), conv and attention layers interleaved (`hybrid_interleaved`) | `model=<name>` |
 
 **Equal-token-budget:** `batch_size` is derived at runtime as
 `tokens_per_batch // context_length`, so with a fixed step count every run — at any
@@ -63,7 +63,7 @@ pytest core_ml/tests -q
 - GQA with `n_kv_heads == n_query_heads` **==** vanilla multi-head attention.
 - RoPE preserves norms and encodes purely **relative** position (Toeplitz Gram matrix).
 - All variants are **causal** (a perturbed future token never changes earlier outputs),
-  including the full model with the conv hybrid.
+  including the full model with each conv hybrid.
 - Linear attention under float16 autocast matches float32 at long context.
 - The train/eval entry points run end to end on synthetic data (no download), and each
   sweep job keeps its own checkpoint.
@@ -83,6 +83,11 @@ python core_ml/train.py +experiment=part2_linear_ctx2048
 python core_ml/train.py +experiment=part3_alibi_train512
 python core_ml/eval.py  pe=alibi context_length=2048 \
     checkpoint=outputs/<date>/<time>_part3_alibi_train512/model_best.pt
+```
+
+```bash
+# Part 4: no conv / conv after every attention block / conv replacing layers 0 and 2
+bash core_ml/scripts/train_hybrids.sh 1      # the argument is the seed
 ```
 
 Each training run writes three files to its Hydra run directory:

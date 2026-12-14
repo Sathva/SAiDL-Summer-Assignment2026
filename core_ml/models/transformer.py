@@ -5,7 +5,7 @@ import torch.nn as nn
 from core_ml.attention import REGISTRY as ATTENTION_REGISTRY
 from core_ml.attention.cache import LayerCache
 from core_ml.models.block import TransformerBlock
-from core_ml.models.conv_hybrid import ConvAttnBlock
+from core_ml.models.conv_hybrid import ConvAttnBlock, ConvBlock
 from core_ml.pe import build_pe
 
 
@@ -43,28 +43,38 @@ class GPT(nn.Module):
                 "has no logits to bias. Use pe=rope or pe=sinusoidal instead."
             )
 
-        block_cls, block_kwargs = TransformerBlock, {}
-        if model_cfg.get("use_conv_module", False):
-            block_cls = ConvAttnBlock
-            block_kwargs["kernel_size"] = model_cfg["conv_kernel_size"]
-
-        self.blocks = nn.ModuleList([
-            block_cls(
-                d_model=d_model,
-                n_heads=n_heads,
-                d_ff=model_cfg["d_ff"],
-                dropout=model_cfg["dropout"],
-                attention_cfg=attention_cfg,
-                **block_kwargs,
-            )
-            for _ in range(model_cfg["n_layers"])
-        ])
+        self.blocks = self._build_blocks(model_cfg, attention_cfg)
         self.ln_final = nn.LayerNorm(d_model)
         self.lm_head = nn.Linear(d_model, model_cfg["vocab_size"], bias=False)
         # Weight tying
         self.lm_head.weight = self.tok_emb.weight
 
         self.apply(self._init_weights)
+
+    @staticmethod
+    def _build_blocks(model_cfg, attention_cfg):
+        n_layers = model_cfg["n_layers"]
+        conv_layers = set(model_cfg.get("conv_layers") or [])
+        conv_everywhere = model_cfg.get("use_conv_module", False)
+        if conv_layers and conv_everywhere:
+            raise ValueError("Set either use_conv_module or conv_layers, not both.")
+        if not conv_layers <= set(range(n_layers)):
+            raise ValueError(f"conv_layers={sorted(conv_layers)} but layers are 0..{n_layers - 1}")
+        if len(conv_layers) == n_layers:
+            raise ValueError("conv_layers covers every layer; keep at least one attention layer.")
+
+        shared = dict(d_model=model_cfg["d_model"], d_ff=model_cfg["d_ff"],
+                      dropout=model_cfg["dropout"])
+        attention = dict(shared, n_heads=model_cfg["n_heads"], attention_cfg=attention_cfg)
+
+        def build(layer):
+            if layer in conv_layers:
+                return ConvBlock(**shared, kernel_size=model_cfg["conv_kernel_size"])
+            if conv_everywhere:
+                return ConvAttnBlock(**attention, kernel_size=model_cfg["conv_kernel_size"])
+            return TransformerBlock(**attention)
+
+        return nn.ModuleList([build(layer) for layer in range(n_layers)])
 
     @staticmethod
     def _init_weights(m):
@@ -87,7 +97,8 @@ class GPT(nn.Module):
     def forward(self, idx, targets=None, cache=None):
         """With a cache, idx holds only the tokens after those already cached."""
         B, T = idx.shape
-        past = cache[0]["attn"].pos if cache is not None else 0
+        # Not every layer has attention, so take the position from whichever cache is in use.
+        past = max(c.pos for c in cache[0].values()) if cache is not None else 0
         x = self.tok_emb(idx)
         x = self.pe.apply_to_embeddings(x, past)
         x = self.drop(x)

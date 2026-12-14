@@ -11,7 +11,7 @@ from core_ml.attention.sliding_window import SlidingWindowAttention
 from core_ml.attention.vanilla import VanillaAttention
 from core_ml.models import GPT
 from core_ml.pe import build_pe
-from core_ml.tests.test_model import ATTENTION, BASE, HYBRID, PES, VALID, VOCAB
+from core_ml.tests.test_model import ATTENTION, BASE, HYBRID, INTERLEAVED, PES, VALID, VOCAB
 
 D, H = 32, 4
 
@@ -76,7 +76,8 @@ def test_sliding_window_memory_is_linear_in_context():
     assert cost(sliding, 1024) < cost(vanilla, 1024) / 5
 
 
-@pytest.mark.parametrize("model_cfg", [BASE, HYBRID], ids=["baseline", "hybrid"])
+@pytest.mark.parametrize("model_cfg", [BASE, HYBRID, INTERLEAVED],
+                         ids=["baseline", "hybrid", "interleaved"])
 @pytest.mark.parametrize("attention,pe", VALID)
 @torch.no_grad()
 def test_cached_logits_match_full_forward(attention, pe, model_cfg):

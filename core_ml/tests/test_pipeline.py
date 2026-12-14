@@ -85,8 +85,12 @@ def test_sweep_keeps_one_checkpoint_per_run_and_eval_loads_it(tmp_path, monkeypa
     assert "context_length=32" in capsys.readouterr().out
 
 
-def test_single_run_saves_checkpoint_in_its_run_dir(tmp_path, monkeypatch):
-    _run("train", ["+experiment=part4_hybrid_conv_attn", *TINY], monkeypatch)
+@pytest.mark.parametrize("experiment,extra", [
+    ("part4_hybrid_conv_attn", []),
+    ("part4_hybrid_interleaved", ["model.n_layers=3"]),       # conv_layers is [0, 2]
+])
+def test_single_run_saves_checkpoint_in_its_run_dir(tmp_path, monkeypatch, experiment, extra):
+    _run("train", [f"+experiment={experiment}", *TINY, *extra], monkeypatch)
     (ckpt,) = tmp_path.glob("**/model_best.pt")
     assert (ckpt.parent / ".hydra" / "config.yaml").exists()
     assert any(".conv.dw." in key for key in torch.load(ckpt))

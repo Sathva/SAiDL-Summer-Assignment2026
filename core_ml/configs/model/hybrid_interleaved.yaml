@@ -1,0 +1,11 @@
+name: hybrid_interleaved
+n_layers: 4
+d_model: 256
+n_heads: 4
+d_ff: 1024
+dropout: 0.1
+vocab_size: 8000
+
+# Hybrid-specific: these layers (counted from 0) use convolution instead of attention.
+conv_layers: [0, 2]
+conv_kernel_size: 31

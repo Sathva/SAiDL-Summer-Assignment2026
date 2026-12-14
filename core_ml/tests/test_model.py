@@ -8,12 +8,14 @@ import pytest
 import torch
 
 from core_ml.attention.linear import LinearAttention
-from core_ml.models import GPT, ConvAttnBlock
+from core_ml.models import GPT, ConvAttnBlock, ConvBlock, TransformerBlock
 
 
 VOCAB = 50
 BASE = dict(n_layers=2, d_model=32, n_heads=4, d_ff=64, dropout=0.0, vocab_size=VOCAB)
 HYBRID = dict(BASE, use_conv_module=True, conv_kernel_size=7)
+# Conv first: the model must not rely on layer 0 having attention.
+INTERLEAVED = dict(BASE, conv_layers=[0], conv_kernel_size=7)
 ATTENTION = {
     "vanilla": dict(name="vanilla"),
     "sliding_window": dict(name="sliding_window", window_size=8),
@@ -27,7 +29,8 @@ VALID = [(a, p) for a in ATTENTION for p in PES
 
 
 @pytest.mark.parametrize("training", [False, True], ids=["eval", "train"])
-@pytest.mark.parametrize("model_cfg", [BASE, HYBRID], ids=["baseline", "hybrid"])
+@pytest.mark.parametrize("model_cfg", [BASE, HYBRID, INTERLEAVED],
+                         ids=["baseline", "hybrid", "interleaved"])
 @pytest.mark.parametrize("attention,pe", VALID)
 @torch.no_grad()
 def test_model_is_causal(attention, pe, model_cfg, training):
@@ -51,6 +54,27 @@ def test_hybrid_config_builds_conv_blocks():
     assert all(isinstance(b, ConvAttnBlock) for b in hybrid.blocks)
     assert all(b.conv.dw.kernel_size == (7,) for b in hybrid.blocks)
     assert hybrid.num_params() > base.num_params()
+
+
+def test_interleaved_config_replaces_only_the_listed_layers():
+    cfg = dict(INTERLEAVED, n_layers=4, conv_layers=[0, 2])
+    model = GPT(cfg, ATTENTION["sliding_window"], dict(name="alibi"))
+    assert [type(b) for b in model.blocks] == [ConvBlock, TransformerBlock] * 2
+    assert not any("attn" in name for name, _ in model.blocks[0].named_parameters())
+    assert all(b.conv.dw.kernel_size == (7,) for b in (model.blocks[0], model.blocks[2]))
+
+    model(torch.randint(0, VOCAB, (2, 12)), targets=torch.randint(0, VOCAB, (2, 12)))[1].backward()
+    assert all(p.grad is not None and p.grad.any() for p in model.parameters())
+
+
+@pytest.mark.parametrize("change,message", [
+    (dict(conv_layers=[0, 1]), "at least one attention layer"),
+    (dict(conv_layers=[2]), "layers are 0..1"),
+    (dict(use_conv_module=True), "not both"),
+])
+def test_invalid_conv_layers_are_rejected(change, message):
+    with pytest.raises(ValueError, match=message):
+        GPT(dict(INTERLEAVED, **change), ATTENTION["vanilla"], dict(name="rope"))
 
 
 @pytest.mark.parametrize("pe", LOGIT_BIAS_PES)
