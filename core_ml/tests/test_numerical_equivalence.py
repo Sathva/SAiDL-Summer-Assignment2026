@@ -1,7 +1,7 @@
 """Numerical-equivalence tests: each attention variant must reduce *exactly* to
 vanilla multi-head softmax attention in the limit where it is defined to.
 
-These are the tests referenced in the report/README: before trusting any
+These are the tests referenced in the README: before trusting any
 perplexity/throughput number, we confirm that every variant is a faithful
 generalisation of the baseline rather than a subtly different operator.
 

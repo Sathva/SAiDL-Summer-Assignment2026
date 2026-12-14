@@ -27,17 +27,6 @@ data/raw/
 data/tokenized/
 data/cache/
 
-# LaTeX
-report/**/*.aux
-report/**/*.log
-report/**/*.out
-report/**/*.synctex.gz
-report/**/*.fls
-report/**/*.fdb_latexmk
-report/**/*.toc
-report/**/*.bbl
-report/**/*.blg
-
 # Editors / OS
 .DS_Store
 .vscode/

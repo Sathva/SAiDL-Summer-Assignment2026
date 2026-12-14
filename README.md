@@ -14,13 +14,26 @@ that it does.
 ## Results
 
 Every run trains a 4-layer, 5.2M-parameter model for 4,000 steps on 65.5M tokens, on one
-Kaggle T4. Perplexity is on the **validation** split (lower is better). Where a table shows
-±, it is the mean and standard deviation of three seeds.
+Kaggle T4. Lower perplexity is better. Where a table shows ±, it is the mean and standard
+deviation of three seeds.
 
 **In short:** sliding-window attention with a learned relative position bias was the best
-combination. At 1,024 tokens it reached a perplexity of 91.7, against 147.0 for the
-vanilla-attention, sinusoidal baseline (one seed), while training 1.5x faster with 32% less
-memory. Adding convolution did not help.
+combination. On the held-out **test** split at 1,024 tokens, it cut perplexity by 37% against
+the vanilla-attention, sinusoidal baseline, while training 1.5x faster with 32% less memory.
+Adding convolution did not help.
+
+| Model, 1,024 tokens | Test perplexity | Validation perplexity | Training tokens/s | Time per epoch | Peak memory (MB) |
+|---|---|---|---|---|---|
+| Baseline: vanilla + sinusoidal | 145.1 ± 0.8 | 145.7 ± 0.5 | 89k | 29.5 s | 4,009 |
+| **Best: sliding window + relative bias** | **91.5 ± 0.3** | 91.7 ± 0.3 | 134k | 19.7 s | 2,723 |
+
+Both models were chosen on validation results before either was scored on the test split. The
+two changes do different jobs: the relative bias accounts for nearly all of the perplexity
+gain, and the sliding window for the speed and memory savings. One cost is that a single
+full-context forward pass takes longer (5.7 ms against 4.1 ms). Full numbers:
+[`results/final_test.csv`](results/final_test.csv).
+
+The sections below use the **validation** split, which is where the design choices were made.
 
 ### Attention variants
 
@@ -98,8 +111,12 @@ window with a learned bias already captures local context well.
 
 ### Limitations
 
-- The validation split chose both the checkpoints and the designs, so these scores are
-  slightly optimistic.
+- The validation split chose both the checkpoints and the designs, so the validation scores
+  are slightly optimistic. Only the baseline and the best model were scored on the test split.
+- The relative bias had its learning rate tuned and the baseline did not, so some of the gap
+  may come from tuning.
+- Training speed varies between Kaggle sessions: the best model ran at 142k tokens/s in one
+  and 134k in another. Compare speeds within a table, not across tables.
 - The attention comparison has one seed. Differences of 1-2% there may be noise.
 - These are small models on a small dataset, with one window size (128) and one convolution
   width (31). The ranking may change at a larger scale.
@@ -109,7 +126,6 @@ window with a learned bias already captures local context well.
 - **`core_ml/`** — the model, attention/PE/conv-hybrid variants, data, training,
   configs, and the numerical-equivalence + causality test suite.
 - **`results/`** — the recorded numbers behind the tables above, and the figures.
-- **`report/core_ml/`** — outline of a LaTeX report; only the introduction is written.
 
 ## Design
 
